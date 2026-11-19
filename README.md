@@ -169,22 +169,28 @@ the program is only the first-run source and is replaced.
 
 ## Architecture
 
+The source is one folder per module. [docs/architecture.md](docs/architecture.md) lists what each
+module owns, which module may include which, and the practices new code follows.
+[docs/README.md](docs/README.md) is the index of the design notes, and
+[docs/decisions/](docs/decisions/README.md) records why the application is built the way it is.
+
 | Directory | Contents |
 | --- | --- |
-| `Types.h` | Types shared across module boundaries (`TokenRole`, `FoldMode`, `FoldPair`) |
-| `app/` | `MainWindow`, `TabWorkspace` (tab strip, pins, documents), `ExplorerPanel`, `ExplorerModel`, and `FolderWatch` (changes on disk under the scoped folder), `ProcessLaunch` (how every child process starts), `JsonLineProcess` (a long-lived JSON-lines child), `CommandRunner`, `OutputPanel`, `Actions`, `FindBar`, source control: `GitClient`, `SourceControl`, `SourceControlPanel`, `DiffView`, and the agent: `AgentSession`, `AgentTerminals`, `AgentHost`, `AgentController`, `AgentPanel` |
-| `agent/` | No widgets: JSON-RPC (`JsonRpc`), the Agent Client Protocol messages (`AcpTypes`), and the access check (`AgentPolicy`) |
-| `git/` | No widgets: git status, branch, and log parsers (`GitParse`), repository search (`GitDiscovery`), and the line diff (`LineDiff`) |
-| `scripts/agent/` | The reference agent: the ACP loop (`crlf_agent.py`), the model providers (`providers.py`), its tools (the `tools/` package), the code index (`index.py`), the embedding clients (`embeddings.py`), and the history budget (`history.py`) |
-| `tests/` | `GitTests` (parsers, search, diff), `GitClientTests` (a real git against a temporary repository), `AgentTests` (the access policy and protocol messages), `AgentSessionTests` (a whole turn with `fake_acp_agent.py`), `ProjectTests` (the `.crlf` files: merging, discovery, the legacy rename, saving, command variables, the application files, the copy into a workspace, and workspace trust), `ExplorerModelTests` (the tree following a real folder), and `reference_agent_tests.py` (the shipped agent against scripted providers) |
-| `editor/` | `CodeEditor` (QPlainTextEdit subclass), `Gutter`, `FoldController`, `FoldingLayout`, `BlockData`, and definition navigation: `SymbolIndex`, `ImportAliases`, `ExternalLookup`, `TailwindNames` |
-| `hex/` | `HexView` |
-| `syntax/` | JSON-driven `LanguageDefinition`/`LanguageRegistry`, `Theme`, `Highlighter` |
-| `io/` | `DocumentFile` (load/save, encoding, line endings), `SessionStore`, `ProjectCommands` (finding, reading, and saving the `.crlf` files), `ProjectMerge` (how several files become one, and `inherit`), `ProjectTrust` (which scripts a folder may run), `WorkspaceSeed` (Copy Application Files to Workspace), `CommandVariables` (the `${...}` names and their WSL paths), `WslPath`, `NamePattern` (the name and wildcard rule of `hide`, groups, and icons) |
-| `resources/languages/` | One JSON file per language definition, copied to `styles` on build and install |
-| `resources/themes/` | Theme JSON, copied to `themes` on build and install |
-| `resources/icons/` | File-icon themes, copied to `icons` on build and install |
-| `resources/fonts/` | Ubuntu fonts, copied to `fonts` on build and install |
+| `app/` | `main.cpp` and `MainWindow`, which builds every module and connects them |
+| `workspace/` | The tab strip and open documents (`TabWorkspace`), the Diff and Processes pages, the find bar, and the Output, Problems, and Terminal panel |
+| `editor/`, `hex/` | The text editor with folding, completion popup, and definition navigation; the hex view |
+| `syntax/` | JSON-driven language definitions, themes, the highlighter, and the symbol scanner |
+| `explorer/` | The folder tree, the watch on the scoped folder, and file-icon themes |
+| `services/` | Autocomplete, syntax checks, and menu commands: each a controller and the process it runs |
+| `git/` | Source control: parsers, the git client, the panel |
+| `agent/` | The Agent Client Protocol, the access policy, and the Agent panel |
+| `terminal/` | The interactive shell |
+| `project/` | The `.crlf` files: finding, merging, reading, saving, and workspace trust |
+| `process/` | The orchestrator thread, how a child process starts, and command variables |
+| `io/` | Documents on disk, the session file, file operations, the line diff, and paths |
+| `scripts/` | The shipped scripts: `syntax.sh`, `autocomplete.py`, and the reference agent under `agent/` |
+| `tests/` | One suite per module that has one; each file opens with what it confirms and why |
+| `resources/` | Languages, themes, file icons, and fonts, copied beside the program on build and install |
 | `packaging/` | Inno Setup installer script template |
 
 The highlighter is the single authority on fold levels: only the lexer knows

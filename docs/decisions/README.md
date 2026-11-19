@@ -1,0 +1,61 @@
+# Decisions
+
+One file per decision: what was decided, why, and what was decided against. The feature documents in [docs/](../README.md) say how a thing works; these say why it works that way, so that a later change, by a person or an AI agent, does not undo a choice without knowing it was one.
+
+## Index
+
+| No. | Decision | Status | Modules |
+| --- | --- | --- | --- |
+| [0001](0001-bodyless-front-end.md) | The editor is a front end; the logic lives in scripts | accepted | all |
+| [0002](0002-nothing-blocks-the-ui-thread.md) | Nothing blocks the UI thread; one orchestrator thread owns the work | accepted | `process/` |
+| [0003](0003-qt-widgets-not-a-browser.md) | C++ and Qt Widgets, not a browser shell | accepted | all |
+| [0004](0004-one-place-starts-a-child-process.md) | One class starts every child process, inside a kill-on-close job | accepted | `process/` |
+| [0005](0005-highlighter-owns-fold-levels.md) | The highlighter is the single authority on fold levels | accepted | `syntax/`, `editor/` |
+| [0006](0006-pool-results-post-to-the-application.md) | A pool task posts its result to the application object | accepted | `process/` |
+| [0007](0007-resources-are-files-beside-the-program.md) | Languages, themes, icons, and fonts are files beside the program | accepted | `syntax/`, `explorer/`, `io/` |
+| [0008](0008-crlf-files-merge-first-definition-wins.md) | A project is every `.crlf` file in its root, and the first definition wins | accepted | `project/` |
+| [0009](0009-workspace-trust-outside-the-project.md) | Workspace trust is stored outside the project and pins the scripts it allows | accepted | `project/` |
+| [0010](0010-syntax-checks-are-a-script.md) | A syntax check is a script that reads the buffer and writes JSON | accepted | `services/` |
+| [0011](0011-completion-is-a-session.md) | Completion is one long-lived script speaking JSON lines; the script speaks LSP | accepted | `services/` |
+| [0012](0012-the-agent-is-an-acp-program.md) | The agent is an external program speaking the Agent Client Protocol | accepted | `agent/` |
+| [0013](0013-source-control-runs-git.md) | Source control runs the `git` program, one job per repository at a time | accepted, open question | `git/` |
+| [0014](0014-navigation-reads-memory-on-hover.md) | Definition navigation is an in-memory index; hover never reads the disk | accepted, open question | `editor/`, `syntax/` |
+| [0015](0015-session-and-single-instance.md) | One instance per user, and unsaved edits survive exit | accepted, rationale incomplete | `app/`, `io/`, `workspace/` |
+| [0016](0016-one-folder-per-module.md) | One folder per module, includes point downward, and `MainWindow` holds no feature state | accepted | all |
+| [0017](0017-validate-at-the-boundary.md) | Validate where input enters, and take the happy path after that | accepted | all |
+| [0018](0018-plugins-as-libraries.md) | Plugins will be dynamically linked libraries | proposed | none yet |
+
+## Waiting on an answer
+
+Records 0001 to 0015, 0017, and 0018 were backfilled from documents and comments that already existed. Where those did not give a reason, the record says so instead of supplying one.
+
+| Record | Question |
+| --- | --- |
+| [0013](0013-source-control-runs-git.md) | Is built-in source control a deliberate exception to the bodyless rule? |
+| [0014](0014-navigation-reads-memory-on-hover.md) | Does the TypeScript, React, and Tailwind navigation logic move behind a script? |
+| [0015](0015-session-and-single-instance.md) | Why one instance per user? Why a 30-second snapshot? |
+| [0018](0018-plugins-as-libraries.md) | What should a plugin be able to do that a script cannot? |
+| [0003](0003-qt-widgets-not-a-browser.md) | What startup time and memory use should the application stay under? |
+
+## Writing a record
+
+1. Copy [template.md](template.md) to the next number, with a file name that states the decision.
+2. Fill in every section. "None recorded" is an acceptable answer under Alternatives rejected; a guess is not.
+3. Add a row to the index above.
+4. Commit it with the change it describes.
+
+Write one when a change:
+
+- adds a module, or an include that crosses a boundary in [architecture.md](../architecture.md);
+- adds or changes a protocol between the editor and a script;
+- chooses between two workable designs, where the next reader would otherwise have to guess why;
+- sets a limit, a default, or a timeout that someone will later want to change;
+- reverses or narrows an earlier record.
+
+Do not write one for a bug fix, a rename, or anything the code and its comments already explain.
+
+## Changing a decision
+
+An accepted record is not edited to say something else. Write a new record, and change the old one's status line to `superseded by [NNNN](NNNN-title.md)`. Both stay in the index, so the history of a choice can be read in order. Fixing a typo, a broken link, or a file path that moved is not a change of decision.
+
+An open question is answered by editing the record that asks it: replace the question with the answer and take the note off its status.
