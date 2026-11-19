@@ -3,8 +3,8 @@
 // every operation is followed by a fresh status, and object reads return the
 // committed bytes. Needs git on PATH.
 
-#include "app/GitClient.h"
-#include "app/ProcessOrchestrator.h"
+#include "git/GitClient.h"
+#include "process/ProcessOrchestrator.h"
 #include "git/GitParse.h"
 
 #include <QDir>

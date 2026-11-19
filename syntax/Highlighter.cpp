@@ -1,6 +1,6 @@
 #include "syntax/Highlighter.h"
 
-#include "editor/BlockData.h"
+#include "syntax/BlockData.h"
 #include "syntax/LanguageDefinition.h"
 #include "syntax/LanguageRegistry.h"
 #include "syntax/Theme.h"

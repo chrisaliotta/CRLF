@@ -1,6 +1,6 @@
 #include "editor/SymbolIndex.h"
 
-#include "app/ProcessOrchestrator.h"
+#include "process/ProcessOrchestrator.h"
 #include "editor/ImportAliases.h"
 
 #include "io/DocumentFile.h"

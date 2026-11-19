@@ -4,7 +4,7 @@
 
 #include "git/GitDiscovery.h"
 #include "git/GitParse.h"
-#include "git/LineDiff.h"
+#include "io/LineDiff.h"
 
 #include <QDir>
 #include <QFile>

@@ -6,8 +6,8 @@
 // reaches the tree with no call from the panel, and a new folder gets a row
 // among the folders. See docs/processes.md.
 
-#include "app/ExplorerModel.h"
-#include "app/ProcessOrchestrator.h"
+#include "explorer/ExplorerModel.h"
+#include "process/ProcessOrchestrator.h"
 
 #include <QDir>
 #include <QFile>

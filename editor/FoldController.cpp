@@ -1,6 +1,6 @@
 #include "editor/FoldController.h"
 
-#include "editor/BlockData.h"
+#include "syntax/BlockData.h"
 #include "editor/CodeEditor.h"
 #include "editor/FoldingLayout.h"
 

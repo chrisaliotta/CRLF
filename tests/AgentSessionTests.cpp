@@ -10,8 +10,8 @@
 // one of the session's config options. The agent is
 // tests/fake_acp_agent.py, so the test needs python on PATH.
 
-#include "app/AgentSession.h"
-#include "app/ProcessOrchestrator.h"
+#include "agent/AgentSession.h"
+#include "process/ProcessOrchestrator.h"
 
 #include <QDir>
 #include <QFile>

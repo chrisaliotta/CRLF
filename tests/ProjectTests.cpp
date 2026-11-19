@@ -7,11 +7,11 @@
 // and the install folder, so the real %APPDATA% is never read or written.
 // See docs/crlf.md.
 
-#include "io/CommandVariables.h"
-#include "io/ProjectCommands.h"
-#include "io/ProjectMerge.h"
-#include "io/ProjectTrust.h"
-#include "io/WorkspaceSeed.h"
+#include "process/CommandVariables.h"
+#include "project/ProjectCommands.h"
+#include "project/ProjectMerge.h"
+#include "project/ProjectTrust.h"
+#include "project/WorkspaceSeed.h"
 
 #include <QDir>
 #include <QFile>

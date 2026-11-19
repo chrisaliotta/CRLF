@@ -49,247 +49,277 @@ if(NOT MSVC)
     target_compile_options(vterm PRIVATE -w)
 endif()
 
-set(APP_SOURCES
+# Each folder is a module, and each module below the window is a static
+# library. A source file names another module's header by folder
+# ("process/ProcessOrchestrator.h"), and a module links the modules it may
+# include, so a source that reaches upward fails to link. docs/architecture.md
+# has the allowed directions.
+function(crlf_module name)
+    cmake_parse_arguments(ARG "" "" "SOURCES;LINK" ${ARGN})
+    add_library(${name} STATIC ${ARG_SOURCES})
+    target_include_directories(${name} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(${name} PUBLIC ${ARG_LINK})
+endfunction()
+
+# Files, paths, and text on disk.
+crlf_module(crlf_io
+    SOURCES
+        io/DocumentFile.h
+        io/DocumentFile.cpp
+        io/FileOperations.h
+        io/FileOperations.cpp
+        io/LineDiff.h
+        io/LineDiff.cpp
+        io/NamePattern.h
+        io/NamePattern.cpp
+        io/SessionStore.h
+        io/SessionStore.cpp
+        io/WslPath.h
+        io/WslPath.cpp
+    LINK Qt6::Core
+)
+
+# Where work runs and how a child process starts. No widgets.
+crlf_module(crlf_process
+    SOURCES
+        process/CommandVariables.h
+        process/CommandVariables.cpp
+        process/JsonLineProcess.h
+        process/JsonLineProcess.cpp
+        process/ProcessLaunch.h
+        process/ProcessLaunch.cpp
+        process/ProcessOrchestrator.h
+        process/ProcessOrchestrator.cpp
+    LINK crlf_io
+)
+
+crlf_module(crlf_syntax
+    SOURCES
+        syntax/BlockData.h
+        syntax/SyntaxTypes.h
+        syntax/LanguageDefinition.h
+        syntax/LanguageDefinition.cpp
+        syntax/LanguageRegistry.h
+        syntax/LanguageRegistry.cpp
+        syntax/Theme.h
+        syntax/Theme.cpp
+        syntax/Highlighter.h
+        syntax/Highlighter.cpp
+        syntax/SymbolScanner.h
+        syntax/SymbolScanner.cpp
+    LINK crlf_io Qt6::Gui
+)
+
+# The Agent Client Protocol, the access policy, and the session. No widgets.
+crlf_module(crlf_agent
+    SOURCES
+        agent/JsonRpc.h
+        agent/JsonRpc.cpp
+        agent/AcpTypes.h
+        agent/AcpTypes.cpp
+        agent/AgentPolicy.h
+        agent/AgentPolicy.cpp
+        agent/AgentSession.h
+        agent/AgentSession.cpp
+        agent/AgentTerminals.h
+        agent/AgentTerminals.cpp
+    LINK crlf_process
+)
+
+# Reading git's output and running git. No widgets.
+crlf_module(crlf_git
+    SOURCES
+        git/GitTypes.h
+        git/GitTypes.cpp
+        git/GitParse.h
+        git/GitParse.cpp
+        git/GitDiscovery.h
+        git/GitDiscovery.cpp
+        git/GitClient.h
+        git/GitClient.cpp
+    LINK crlf_process
+)
+
+# The .crlf files and workspace trust. No widgets; Gui is for QKeySequence.
+crlf_module(crlf_project
+    SOURCES
+        project/ProjectCommands.h
+        project/ProjectCommands.cpp
+        project/ProjectMerge.h
+        project/ProjectMerge.cpp
+        project/ProjectTrust.h
+        project/ProjectTrust.cpp
+        project/ProjectTrustGate.h
+        project/ProjectTrustGate.cpp
+        project/WorkspaceSeed.h
+        project/WorkspaceSeed.cpp
+    LINK crlf_agent crlf_process Qt6::Gui
+)
+
+crlf_module(crlf_editor
+    SOURCES
+        editor/ChangeMark.h
+        editor/CodeEditor.h
+        editor/CodeEditor.cpp
+        editor/CompletionItem.h
+        editor/CompletionPopup.h
+        editor/CompletionPopup.cpp
+        editor/Diagnostic.h
+        editor/Diagnostic.cpp
+        editor/FoldingLayout.h
+        editor/Gutter.h
+        editor/Gutter.cpp
+        editor/FoldController.h
+        editor/FoldController.cpp
+        editor/SymbolIndex.h
+        editor/SymbolIndex.cpp
+        editor/ImportAliases.h
+        editor/ImportAliases.cpp
+        editor/ExternalLookup.h
+        editor/ExternalLookup.cpp
+        editor/SymbolLocation.h
+        editor/TailwindNames.h
+        editor/TailwindNames.cpp
+    LINK crlf_syntax crlf_process Qt6::Widgets
+)
+
+crlf_module(crlf_hex
+    SOURCES
+        hex/HexView.h
+        hex/HexView.cpp
+    LINK crlf_syntax Qt6::Widgets
+)
+
+crlf_module(crlf_terminal
+    SOURCES
+        terminal/ConPtySession.h
+        terminal/ConPtySession.cpp
+        terminal/TerminalView.h
+        terminal/TerminalView.cpp
+        terminal/TerminalPanel.h
+        terminal/TerminalPanel.cpp
+    LINK crlf_io vterm Qt6::Widgets
+)
+
+# The folder tree and file icons.
+crlf_module(crlf_explorer
+    SOURCES
+        explorer/ExplorerPanel.h
+        explorer/ExplorerPanel.cpp
+        explorer/ExplorerModel.h
+        explorer/ExplorerModel.cpp
+        explorer/FolderWatch.h
+        explorer/FolderWatch.cpp
+        explorer/FileIconTheme.h
+        explorer/FileIconTheme.cpp
+        explorer/TemplateDialog.h
+        explorer/TemplateDialog.cpp
+    LINK crlf_project crlf_git crlf_syntax Qt6::Widgets Qt6::Svg
+)
+
+# The open documents and the panes around them.
+crlf_module(crlf_workspace
+    SOURCES
+        workspace/TabWorkspace.h
+        workspace/TabWorkspace.cpp
+        workspace/DocumentTabBar.h
+        workspace/DocumentTabBar.cpp
+        workspace/DiffView.h
+        workspace/DiffView.cpp
+        workspace/FindBar.h
+        workspace/FindBar.cpp
+        workspace/ProcessesPanel.h
+        workspace/ProcessesPanel.cpp
+        workspace/BottomPanel.h
+        workspace/BottomPanel.cpp
+        workspace/OutputPanel.h
+        workspace/OutputPanel.cpp
+        workspace/ProblemsPanel.h
+        workspace/ProblemsPanel.cpp
+    LINK crlf_editor crlf_hex crlf_terminal crlf_project
+)
+
+# The window, and the part of each feature that acts on the open documents:
+# its controller and its panel.
+qt_add_executable(${PROJECT_NAME}
+    MANUAL_FINALIZATION
+    app/main.cpp
+    Types.h
     app/MainWindow.h
     app/MainWindow.cpp
     app/SingleInstance.h
     app/SingleInstance.cpp
-    app/TabWorkspace.h
-    app/TabWorkspace.cpp
     app/TitleBar.h
     app/TitleBar.cpp
     app/Actions.h
     app/Actions.cpp
-    app/FindBar.h
-    app/FindBar.cpp
-    app/TrustBar.h
-    app/TrustBar.cpp
-    app/ProjectTrustGate.h
-    app/ProjectTrustGate.cpp
-    app/DocumentTabBar.h
-    app/DocumentTabBar.cpp
-    app/ExplorerPanel.h
-    app/ExplorerPanel.cpp
-    app/ExplorerModel.h
-    app/ExplorerModel.cpp
-    app/FolderWatch.h
-    app/FolderWatch.cpp
-    app/FileIconTheme.h
-    app/FileIconTheme.cpp
-    app/TemplateDialog.h
-    app/TemplateDialog.cpp
-    app/ProcessLaunch.h
-    app/ProcessLaunch.cpp
-    app/CommandRunner.h
-    app/CommandRunner.cpp
-    app/SyntaxRunner.h
-    app/SyntaxRunner.cpp
-    app/CompletionSession.h
-    app/CompletionSession.cpp
-    app/JsonLineProcess.h
-    app/JsonLineProcess.cpp
-    app/AgentSession.h
-    app/AgentSession.cpp
-    app/AgentTerminals.h
-    app/AgentTerminals.cpp
-    app/AgentHost.h
-    app/AgentHost.cpp
-    app/AgentPanel.h
-    app/AgentPanel.cpp
-    app/AgentController.h
-    app/AgentController.cpp
-    app/ProcessOrchestrator.h
-    app/ProcessOrchestrator.cpp
-    app/ProcessesPanel.h
-    app/ProcessesPanel.cpp
-    app/OutputPanel.h
-    app/OutputPanel.cpp
-    app/ProblemsPanel.h
-    app/ProblemsPanel.cpp
-    app/ConPtySession.h
-    app/ConPtySession.cpp
-    app/TerminalView.h
-    app/TerminalView.cpp
-    app/TerminalPanel.h
-    app/TerminalPanel.cpp
-    app/BottomPanel.h
-    app/BottomPanel.cpp
     app/OpenWith.h
     app/OpenWith.cpp
-    app/GitClient.h
-    app/GitClient.cpp
-    app/SourceControl.h
-    app/SourceControl.cpp
-    app/SourceControlPanel.h
-    app/SourceControlPanel.cpp
-    app/DiffView.h
-    app/DiffView.cpp
-)
-
-# Reading git's output and comparing text. No widgets, so the tests build it too.
-set(GIT_SOURCES
-    git/GitTypes.h
-    git/GitTypes.cpp
-    git/GitParse.h
-    git/GitParse.cpp
-    git/GitDiscovery.h
-    git/GitDiscovery.cpp
-    git/LineDiff.h
-    git/LineDiff.cpp
-)
-
-# The Agent Client Protocol and the access policy. No widgets, so the tests build it too.
-set(AGENT_SOURCES
-    agent/JsonRpc.h
-    agent/JsonRpc.cpp
-    agent/AcpTypes.h
-    agent/AcpTypes.cpp
-    agent/AgentPolicy.h
-    agent/AgentPolicy.cpp
-)
-
-set(EDITOR_SOURCES
-    editor/ChangeMark.h
-    editor/CodeEditor.h
-    editor/CodeEditor.cpp
-    editor/CompletionItem.h
-    editor/CompletionPopup.h
-    editor/CompletionPopup.cpp
-    editor/Diagnostic.h
-    editor/Diagnostic.cpp
-    editor/FoldingLayout.h
-    editor/BlockData.h
-    editor/Gutter.h
-    editor/Gutter.cpp
-    editor/FoldController.h
-    editor/FoldController.cpp
-    editor/SymbolIndex.h
-    editor/SymbolIndex.cpp
-    editor/ImportAliases.h
-    editor/ImportAliases.cpp
-    editor/ExternalLookup.h
-    editor/ExternalLookup.cpp
-    editor/SymbolLocation.h
-    editor/TailwindNames.h
-    editor/TailwindNames.cpp
-)
-
-set(HEX_SOURCES
-    hex/HexView.h
-    hex/HexView.cpp
-)
-
-set(SYNTAX_SOURCES
-    syntax/SyntaxTypes.h
-    syntax/LanguageDefinition.h
-    syntax/LanguageDefinition.cpp
-    syntax/LanguageRegistry.h
-    syntax/LanguageRegistry.cpp
-    syntax/Theme.h
-    syntax/Theme.cpp
-    syntax/Highlighter.h
-    syntax/Highlighter.cpp
-    syntax/SymbolScanner.h
-    syntax/SymbolScanner.cpp
-)
-
-set(IO_SOURCES
-    io/DocumentFile.h
-    io/DocumentFile.cpp
-    io/FileOperations.h
-    io/FileOperations.cpp
-    io/NamePattern.h
-    io/NamePattern.cpp
-    io/SessionStore.h
-    io/SessionStore.cpp
-    io/ProjectCommands.h
-    io/ProjectCommands.cpp
-    io/ProjectTrust.h
-    io/ProjectTrust.cpp
-    io/ProjectMerge.h
-    io/ProjectMerge.cpp
-    io/WorkspaceSeed.h
-    io/WorkspaceSeed.cpp
-    io/CommandVariables.h
-    io/CommandVariables.cpp
-    io/WslPath.h
-    io/WslPath.cpp
-)
-
-qt_add_executable(${PROJECT_NAME}
-    MANUAL_FINALIZATION
-    main.cpp
-    Types.h
-    ${APP_SOURCES}
-    ${AGENT_SOURCES}
-    ${GIT_SOURCES}
-    ${EDITOR_SOURCES}
-    ${HEX_SOURCES}
-    ${SYNTAX_SOURCES}
-    ${IO_SOURCES}
+    services/CommandRunner.h
+    services/CommandRunner.cpp
+    services/SyntaxRunner.h
+    services/SyntaxRunner.cpp
+    services/CompletionSession.h
+    services/CompletionSession.cpp
+    agent/AgentHost.h
+    agent/AgentHost.cpp
+    agent/AgentPanel.h
+    agent/AgentPanel.cpp
+    agent/AgentController.h
+    agent/AgentController.cpp
+    git/SourceControl.h
+    git/SourceControl.cpp
+    git/SourceControlPanel.h
+    git/SourceControlPanel.cpp
+    project/TrustBar.h
+    project/TrustBar.cpp
     resources/resources.qrc
     resources/app_icon.rc
 )
 
-target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(${PROJECT_NAME} PRIVATE
+    crlf_workspace crlf_explorer crlf_agent crlf_git crlf_project Qt6::Widgets Qt6::Network Qt6::Svg)
 
-# Unit tests for git output parsing, repository discovery, and the line diff.
 # Run with: ctest --test-dir build
 option(CRLF_BUILD_TESTS "Build the unit tests in tests/" ON)
 if(CRLF_BUILD_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     enable_testing()
-    add_executable(GitTests tests/GitTests.cpp ${GIT_SOURCES} io/NamePattern.cpp io/WslPath.cpp)
-    target_include_directories(GitTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(GitTests PRIVATE Qt6::Core Qt6::Test)
-    add_test(NAME GitTests COMMAND GitTests)
+
+    # One suite is tests/<name>.cpp linked against the modules it exercises.
+    function(crlf_test name)
+        add_executable(${name} tests/${name}.cpp)
+        target_link_libraries(${name} PRIVATE ${ARGN} Qt6::Test)
+        add_test(NAME ${name} COMMAND ${name})
+    endfunction()
+
+    # git output parsing, repository discovery, and the line diff.
+    crlf_test(GitTests crlf_git)
 
     # Runs a real git against a temporary repository.
-    add_executable(GitClientTests tests/GitClientTests.cpp app/GitClient.cpp app/ProcessLaunch.cpp
-        app/ProcessOrchestrator.cpp ${GIT_SOURCES} io/NamePattern.cpp io/WslPath.cpp)
-    target_include_directories(GitClientTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(GitClientTests PRIVATE Qt6::Core Qt6::Test)
-    add_test(NAME GitClientTests COMMAND GitClientTests)
+    crlf_test(GitClientTests crlf_git)
 
     # The access policy and the protocol messages, without a process.
-    add_executable(AgentTests tests/AgentTests.cpp ${AGENT_SOURCES})
-    target_include_directories(AgentTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(AgentTests PRIVATE Qt6::Core Qt6::Test)
-    add_test(NAME AgentTests COMMAND AgentTests)
+    crlf_test(AgentTests crlf_agent)
 
     # Drives tests/fake_acp_agent.py, so it needs python on PATH.
-    add_executable(AgentSessionTests tests/AgentSessionTests.cpp app/AgentSession.cpp app/AgentTerminals.cpp
-        app/JsonLineProcess.cpp app/ProcessLaunch.cpp app/ProcessOrchestrator.cpp ${AGENT_SOURCES}
-        io/CommandVariables.cpp io/WslPath.cpp)
-    target_include_directories(AgentSessionTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    crlf_test(AgentSessionTests crlf_agent)
     target_compile_definitions(AgentSessionTests PRIVATE FAKE_AGENT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_acp_agent.py")
-    target_link_libraries(AgentSessionTests PRIVATE Qt6::Core Qt6::Test)
-    add_test(NAME AgentSessionTests COMMAND AgentSessionTests)
 
-    # The .crlf files: merging, discovery, saving, the command variables, and
-    # the copy into a workspace. No widgets; Gui is for QKeySequence.
-    add_executable(ProjectTests tests/ProjectTests.cpp io/ProjectCommands.cpp io/ProjectMerge.cpp
-        io/ProjectTrust.cpp io/WorkspaceSeed.cpp io/CommandVariables.cpp io/WslPath.cpp agent/AgentPolicy.cpp)
-    target_include_directories(ProjectTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    # The .crlf files: merging, discovery, saving, the command variables,
+    # the copy into a workspace, and workspace trust.
+    crlf_test(ProjectTests crlf_project)
     target_compile_definitions(ProjectTests PRIVATE
         SHIPPED_APPLICATION_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/default.crlf")
-    target_link_libraries(ProjectTests PRIVATE Qt6::Core Qt6::Gui Qt6::Test)
-    add_test(NAME ProjectTests COMMAND ProjectTests)
 
     # The explorer's tree against a real folder: what a re-read keeps, and
     # that a change made on disk reaches the tree.
-    add_executable(ExplorerModelTests tests/ExplorerModelTests.cpp app/ExplorerModel.cpp app/FolderWatch.cpp
-        app/FileIconTheme.cpp app/ProcessOrchestrator.cpp io/NamePattern.cpp io/WslPath.cpp
-        syntax/LanguageRegistry.cpp syntax/LanguageDefinition.cpp)
-    target_include_directories(ExplorerModelTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(ExplorerModelTests PRIVATE Qt6::Widgets Qt6::Svg Qt6::Test)
-    add_test(NAME ExplorerModelTests COMMAND ExplorerModelTests)
+    crlf_test(ExplorerModelTests crlf_explorer)
 
     # The reference agent against scripted providers. Needs python on PATH.
     add_test(NAME ReferenceAgentTests
         COMMAND python "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_agent_tests.py")
 endif()
-target_link_libraries(${PROJECT_NAME} PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg vterm)
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     APP_NAME="${PROJECT_NAME}"
     APP_VERSION="${PROJECT_VERSION}"
