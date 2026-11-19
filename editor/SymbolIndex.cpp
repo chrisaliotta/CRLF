@@ -34,10 +34,6 @@ bool scanUseful(const SymbolScan &scan)
     return !scan.hits.isEmpty() || !scan.modules.isEmpty() || scan.defaultLine > 0;
 }
 
-QString normalizedPath(const QString &path)
-{
-    return path.isEmpty() ? QString() : QFileInfo(path).absoluteFilePath();
-}
 
 // `cancelled` is polled before each directory and each file. A walk that is
 // cancelled returns what it had, and the caller drops it.
@@ -49,7 +45,7 @@ QList<ScannedFile> collectProject(const QString &root, const QStringList &hide,
     QStringList pending{root};
     while (!pending.isEmpty() && !cancelled()) {
         const QString dir = pending.takeLast();
-        const QString dirKey = normalizedPath(dir).toLower();
+        const QString dirKey = absolutePath(dir).toLower();
         if (!seenDirs.contains(dirKey))
             seenDirs.insert(dirKey);
         else
@@ -74,7 +70,7 @@ QList<ScannedFile> collectProject(const QString &root, const QStringList &hide,
             if (def->symbols.isEmpty() && !def->modules)
                 continue;
             ScannedFile file;
-            file.path = normalizedPath(info.filePath());
+            file.path = absolutePath(info.filePath());
             file.ignoreCase = def->ignoreCase;
             file.scan = scanSource(DocumentFile(file.path).load(), def, true);
             if (scanUseful(file.scan))
@@ -145,7 +141,7 @@ void SymbolIndex::setEnabled(bool enabled)
 
 void SymbolIndex::setProject(const QString &root, const QStringList &hide)
 {
-    const QString normal = normalizedPath(root);
+    const QString normal = absolutePath(root);
     if (!m_enabled) {
         m_root = normal;
         m_hide = hide;
@@ -194,7 +190,7 @@ void SymbolIndex::updateBuffer(quintptr editorId, const QString &path, const QSt
         m_orchestrator->releaseBound();
         return;
     }
-    const QString normal = normalizedPath(path);
+    const QString normal = absolutePath(path);
     const QString key = sliceKey(editorId, normal);
     const QString previous = m_editors.value(editorId);
     m_editors.insert(editorId, key);
@@ -256,7 +252,7 @@ SymbolLocation SymbolIndex::find(const QString &name, bool ignoreCase, const QSt
     }
 
     const QString key = ignoreCase ? name.toLower() : name;
-    const QString here = normalizedPath(currentPath);
+    const QString here = absolutePath(currentPath);
     SymbolLocation sameFile;
     SymbolLocation other;
     for (const SymbolLocation &loc : m_byName.value(key)) {
@@ -395,7 +391,7 @@ const SymbolIndex::Slice *SymbolIndex::sliceForPath(const QString &path) const
 {
     if (path.isEmpty())
         return nullptr;
-    const QString normal = normalizedPath(path);
+    const QString normal = absolutePath(path);
     const auto exact = m_slices.constFind(normal);
     if (exact != m_slices.cend())
         return &exact.value();
@@ -421,7 +417,7 @@ QString SymbolIndex::indexedModule(const QString &base) const
     if (base.isEmpty())
         return {};
     if (sliceForPath(base) != nullptr)
-        return normalizedPath(base);
+        return absolutePath(base);
     const QStringList extensions = {QStringLiteral(".tsx"), QStringLiteral(".ts"), QStringLiteral(".jsx"),
                                     QStringLiteral(".js"),  QStringLiteral(".mts"), QStringLiteral(".cts"),
                                     QStringLiteral(".mjs"), QStringLiteral(".cjs")};
@@ -446,7 +442,7 @@ QString SymbolIndex::indexedModule(const QString &base) const
             candidates.append(QDir(base).filePath(QStringLiteral("index") + ext));
     }
     for (const QString &candidate : candidates) {
-        const QString normal = normalizedPath(candidate);
+        const QString normal = absolutePath(candidate);
         if (sliceForPath(normal) != nullptr)
             return normal;
     }
@@ -459,7 +455,7 @@ QString SymbolIndex::resolveSpecifier(const QString &fromFile, const QString &sp
         return {};
     QStringList bases;
     if (specifier.startsWith(QLatin1Char('.')))
-        bases.append(normalizedPath(QDir(QFileInfo(fromFile).absolutePath()).filePath(specifier)));
+        bases.append(absolutePath(QDir(QFileInfo(fromFile).absolutePath()).filePath(specifier)));
     else
         bases = aliasTargets(aliasesFor(fromFile), specifier);
     for (const QString &base : bases) {

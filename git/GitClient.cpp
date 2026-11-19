@@ -136,7 +136,7 @@ void GitClient::startNext(Repository *repo)
     if (repo->queue.isEmpty())
         return;
     repo->job = repo->queue.takeFirst();
-    repo->key = QStringLiteral("git:%1").arg(++m_serial);
+    repo->key = keyPrefix() + QString::number(++m_serial);
     const QString key = repo->key;
     const QString detail = QStringLiteral("git ") + repo->job.arguments.join(QLatin1Char(' '));
     m_orchestrator->submit(key, repo->job.title, QDir::toNativeSeparators(repo->root), 0, detail,

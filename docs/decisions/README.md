@@ -24,10 +24,12 @@ One file per decision: what was decided, why, and what was decided against. The 
 | [0016](0016-one-folder-per-module.md) | One folder per module, includes point downward, and `MainWindow` holds no feature state | accepted | all |
 | [0017](0017-validate-at-the-boundary.md) | Validate where input enters, and take the happy path after that | accepted | all |
 | [0018](0018-plugins-as-libraries.md) | Plugins will be dynamically linked libraries | proposed | none yet |
+| [0019](0019-a-tab-change-reloads-the-project-only-without-a-folder.md) | A tab change reloads the project only when no folder is scoped | accepted | `app/`, `project/` |
+| [0020](0020-explorer-finds-a-path-by-walking-it.md) | The explorer finds a path by walking it, not by an index | accepted | `explorer/` |
 
 ## Waiting on an answer
 
-Records 0001 to 0015, 0017, and 0018 were backfilled from documents and comments that already existed. Where those did not give a reason, the record says so instead of supplying one.
+Records 0001 to 0015, 0017, and 0018 were backfilled from documents and comments that already existed. Where those did not give a reason, the record says so instead of supplying one. Records 0016, 0019, and 0020 were made during the November 2026 refactor.
 
 | Record | Question |
 | --- | --- |

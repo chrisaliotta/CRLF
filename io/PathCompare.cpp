@@ -1,6 +1,12 @@
 #include "io/PathCompare.h"
 
 #include <QDir>
+#include <QFileInfo>
+
+QString absolutePath(const QString &path)
+{
+    return path.isEmpty() ? QString() : QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+}
 
 bool samePath(const QString &left, const QString &right)
 {

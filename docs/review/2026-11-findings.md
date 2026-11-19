@@ -12,6 +12,8 @@ The Python and shell scripts under `scripts/` were not reviewed.
 
 Baseline before any change: the Debug build succeeds and all seven `ctest` suites pass.
 
+After the refactor: the Debug build succeeds, the eight suites pass (the seven, and `IoTests`), and the application starts and stays up with the session restored. The refactored `MainWindow`, `TabWorkspace`, `CodeEditor`, and the new controllers were not exercised by hand: no menu was opened, no file saved, no command run, no agent started. They have no automated tests, so that check is still to be done before this is released.
+
 ## How to read a finding
 
 Each finding has an id, the rule it breaks, and a size: **S** is under an hour, **M** is up to half a day, **L** is a day or more. The last column says what the refactor did with it: **Fixed**, **Open** (left for a later change, with the reason), or **Question** (a product decision that is yours).
@@ -22,7 +24,7 @@ The lower modules are in good shape. `agent/`, `git/`, `syntax/`, `hex/`, and mo
 
 The drift is in three places:
 
-1. `app/` is one flat folder of 37 classes for six unrelated features, and `MainWindow` (2,190 lines) holds the state of four of them.
+1. `app/` is one flat folder of 37 classes for six unrelated features, and `MainWindow` (2,190 lines) holds the state of most of them.
 2. The UI thread rule is followed for processes and broken for plain file work. Saving a document, every explorer file operation, the session snapshot, and one path inside Ctrl+hover all touch the disk on the UI thread.
 3. The same ten or so lines are written out again in each place that needs them: posting a result back to the UI thread, comparing two paths, building a process key, owning a `QProcess`.
 
@@ -46,10 +48,10 @@ Confirmed as following the rule: every `WslPath::run` caller is on the orchestra
 
 | Id | Finding | Size | Outcome |
 | --- | --- | --- | --- |
-| M1 | A tab change reloads the whole project. `currentChanged` calls `reloadCommands` (`app/MainWindow.cpp:1117`), which reads and merges every `.crlf` file on the pool, then on the UI thread replaces the watcher paths, regroups the explorer, rebuilds the project menus, and schedules a trust pin (a directory walk and file hashes). The project is found from the active file only when no folder is scoped, so with a folder open every tab switch does this for the same answer | S | Fixed. A tab change reloads only when no folder is scoped |
+| M1 | A tab change reloads the whole project. `currentChanged` calls `reloadCommands` (`app/MainWindow.cpp:1117`), which reads and merges every `.crlf` file on the pool, then on the UI thread replaces the watcher paths, regroups the explorer, rebuilds the project menus, and schedules a trust pin (a directory walk and file hashes). The project is found from the active file only when no folder is scoped, so with a folder open every tab switch does this for the same answer | S | Fixed. A tab change reloads only when no folder is scoped ([decision 0019](../decisions/0019-a-tab-change-reloads-the-project-only-without-a-folder.md)) |
 | M2 | `FileIconTheme::loadInstalled` parses every installed icon theme in `MainWindow`'s member initializers, before the window exists. `material.json` is 571 KB; only one theme is shown. `loadThemes`, the `LanguageRegistry` constructor, and `loadBundledFonts` read the program folder the same way | M | Open. Needs a startup measurement to say what it costs; the chosen theme could load first and the rest when the menu or the Templates dialog opens |
 | M3 | `MainWindow` constructs every feature at startup whether or not the project uses it: the agent panel, host, and controller; source control and its panel; the terminal, Output, and Problems panels; and five process clients | M | Open. Measure first. The controllers extracted in this refactor are what makes building one on first use possible |
-| M4 | `ExplorerModel::find` walks the whole tree and calls `QDir::cleanPath` on both sides of every comparison (`app/ExplorerModel.cpp:822`). It runs for each changed folder, each finished listing, and each listed folder in `refreshListed`, so a burst of changes costs listed folders times nodes. This is the structural cause of the laggy explorer refresh in [todo.md](../../todo.md) | M | Fixed. The model keeps a path index, and paths are cleaned once when they enter it |
+| M4 | `ExplorerModel::find` walks the whole tree and calls `QDir::cleanPath` on both sides of every comparison (`app/ExplorerModel.cpp:822`). It runs for each changed folder, each finished listing, and each listed folder in `refreshListed`, so a burst of changes costs listed folders times nodes. This is the structural cause of the laggy explorer refresh in [todo.md](../../todo.md) | M | Fixed. The path is cleaned once and looked up by walking one name per folder level ([decision 0020](../decisions/0020-explorer-finds-a-path-by-walking-it.md)). Not measured on a large folder; M5 is the next place to look if the explorer still lags |
 | M5 | Every `submit`, start, log line, and finish publishes the full live and recent record lists, with their logs, to the UI thread, where `MainWindow` copies both and refreshes the autocomplete status. A folder refresh of 50 directories is over 100 of these | M | Open. Publishing can be coalesced to one per event-loop pass; left until M4 is measured in use |
 | M6 | `SymbolIndex::rebuild` regenerates the whole name map after every scan result. Already recorded in [navigation.md](../navigation.md) as a known limit | M | Open, as documented |
 | M7 | `fileSaved` also calls `reloadCommands`. A saved `.crlf` file is already caught by the project watcher | S | Open. Saving a first file into an unscoped folder is the one case that needs it; narrow it with a test |
@@ -61,7 +63,7 @@ Autocomplete, syntax checks, the agent, and menu commands follow the rule: the e
 | Id | Finding | Size | Outcome |
 | --- | --- | --- | --- |
 | B1 | Definition navigation for the JavaScript ecosystem is compiled in: `editor/ExternalLookup.cpp` (605 lines: `package.json` `exports` conditions, `@types`, pnpm layouts), `editor/ImportAliases.cpp` (296 lines: `tsconfig` `paths`, Vite aliases), `editor/TailwindNames.cpp` (89 lines), and about 150 lines of `CodeEditor.cpp` (`attributeAt`, `linkKeyFor`, `looksLikeTypeName`) that know `clsx`, `cn`, `cva`, `twMerge`, `@apply`, `@extend`, and Sass variables. `SymbolIndex::indexedModule` hard-codes eight TypeScript extensions. A language server already answers go-to-definition, and the autocomplete script already runs one | L | Question 1 |
-| B2 | Git is compiled in: `GitClient`, `GitParse`, `GitDiscovery`, `SourceControl`, and `SourceControlPanel` are about 1,700 lines that know git's arguments and output formats | L | Question 2 |
+| B2 | Source control is compiled in: `GitClient`, `GitParse`, `GitDiscovery`, `SourceControl`, and `SourceControlPanel` are about 1,700 lines that know git's arguments and output formats. [git.md](../git.md) states that everything runs the `git` program and nothing is reimplemented, so the logic of git itself is outside the editor; which operations are offered and how git's output is read are inside it | L | Question 2 |
 | B3 | `syntax/LanguageRegistry.cpp` hard-codes fence aliases (`c++`, `csharp`, `python3`), and `SymbolIndex` and `GitDiscovery` each hard-code skipping `node_modules`. Both belong in the language JSON and the `hide` list | S | Open, after B1 |
 
 ## Rule 5: modular, with an orchestrator
@@ -74,7 +76,7 @@ Autocomplete, syntax checks, the agent, and menu commands follow the rule: the e
 | S4 | `io/ProjectCommands.h` includes `agent/AgentPolicy.h` for `AgentPermissions`, so the settings reader depends on the agent module, and `ProjectTests` has to compile `AgentPolicy.cpp` | S | Fixed. The permission types are in `agent/AgentPermissions.h`, a header with no code behind it, and `agent/` is below `project/` |
 | S5 | `editor/CodeEditor.cpp` includes `git/LineDiff.h`. The line diff knows nothing about git; the Diff tab, the change bars, and the agent's write review all use it | S | Fixed. `LineDiff` is in `io/` |
 | S6 | `git/GitDiscovery.cpp` includes `io/NamePattern.h` and `io/WslPath.h` | S | Not a fault: `io/` is the bottom layer and `git/` is above it. The include direction is now written down |
-| S7 | `MainWindow` owns the state of four features: autocomplete (three request ids, `m_resolveData`, `m_fileStates`, command, directory), syntax (command, directory, `m_diagnosticKeys`), project loading and trust (watcher, two timers, generation, `m_trustProject`), and git wiring. The agent already has the right shape in `AgentController` | L | Fixed. `CompletionController`, `SyntaxController`, `ProjectController`, and `GitController` hold them |
+| S7 | `MainWindow` owns the state of six features: autocomplete (three request ids, `m_resolveData`, `m_fileStates`, command, directory), syntax (command, directory, `m_diagnosticKeys`), menu commands (running set, editor commands, command texts, and the project menu items), project loading and trust (watcher, two timers, generation, `m_trustProject`), icon themes (installed list, the project's composition), and git wiring. The agent already has the right shape in `AgentController` | L | Fixed. `CompletionController`, `SyntaxController`, `CommandController`, `ProjectController`, `IconThemes`, and `GitController` hold them. `MainWindow.cpp` went from 2,190 lines to about 1,200, of which the menus and the window frame are half; the style sheet is `app/ChromeStyle.cpp` |
 | S8 | `MainWindow::cancelProcess` and `reloadProcess` route by parsing key strings (`key.mid(7)`, `key.mid(8)`), and `canReload` repeats the list. A new process kind has to be added in three places in a class that does not own it | M | Fixed. Each feature registers its key prefix with `ProcessRouter` |
 | S9 | `TabWorkspace` forwards `processCancelRequested`, `processReloadRequested`, and `processServicesRestartRequested` from the Processes page, which is there only because the page is shown as a tab | S | Open. The page could be handed to the tab strip as a widget; left because it touches tab ordering, which has no test |
 | S10 | `io/ProjectCommands.h` is the header ten files include, and it holds every settings struct, the file discovery, and the saving. Its name describes one of its nine keys | M | Fixed in part. It moved to `project/`; renaming it to `Project.h` and splitting types from reading is left, because it is a rename across the tests with no change in behavior |
@@ -86,10 +88,10 @@ Autocomplete, syntax checks, the agent, and menu commands follow the rule: the e
 
 | Id | Finding | Size | Outcome |
 | --- | --- | --- | --- |
-| D1 | Posting a pool result to the UI thread is written out 17 times: take `QCoreApplication::instance()`, check it, `invokeMethod` with a queued lambda, check a `QPointer`. `TabWorkspace` has four, `SymbolIndex` and `SourceControl` and `AgentHost` three each | S | Fixed. `postToUi(owner, fn)` in `process/UiPost.h` |
+| D1 | Posting a pool result to the UI thread is written out 17 times: take `QCoreApplication::instance()`, check it, `invokeMethod` with a queued lambda, check a `QPointer`. `TabWorkspace` has four, `SymbolIndex` and `SourceControl` and `AgentHost` three each | S | Fixed. `postToUi(owner, fn)` in `process/UiPost.h`. The five pool tasks `MainWindow` started posted to the window itself; they use it too |
 | D2 | Five classes own a `QProcess` with a `ProcessLaunch` and repeat the same parts: taking the record's token, ignoring `FailedToStart` while `retrying()`, choosing UTF-8 or the local code page by `distro().isEmpty()` (five times), `stopTree` then `kill`, and detaching a process that is still running in the destructor | M | Open. One `ChildProcess` class would hold it. Left because `CommandRunner`, `SyntaxRunner`, and `CompletionSession` have no tests, and the restart and replace rules differ in each |
 | D3 | Process keys are built wherever they are needed: `syntax:%1` in 12 places and `command:%1` in 13, across `MainWindow` and the runners | S | Fixed. Each runner has one function that names its key |
-| D4 | Path comparison has four private copies: `samePath` in `ExplorerPanel` and in `ExplorerModel`, `normalizedPath` in `TabWorkspace` and in `SymbolIndex`. "Is this path inside that folder" is written out in `ExplorerPanel` (three times), `SourceControl::repositoryFor`, `SymbolIndex::insideProject`, and `ExplorerModel::groupAppliesTo` | S | Fixed. `io/PathCompare.h` has `samePath` and `pathInside` |
+| D4 | Path comparison has four private copies: `samePath` in `ExplorerPanel` and in `ExplorerModel`, `normalizedPath` in `TabWorkspace` and in `SymbolIndex`. "Is this path inside that folder" is written out in `ExplorerPanel` (three times), `SourceControl::repositoryFor`, `SymbolIndex::insideProject`, `ImportAliases`, and `ExplorerModel::groupAppliesTo` | S | Fixed. `io/PathCompare.h` has `absolutePath`, `samePath`, and `pathInside`. The copies wrote "inside" as the folder plus a slash, which never matches under a drive root; the shared function handles it. `AgentPolicy::inside` keeps its own rule, because it resolves a relative path against the session's folder first |
 | D5 | The owner label "title — path" is built in five places: `MainWindow::workOwner`, and four in `TabWorkspace` | S | Fixed. `TabWorkspace::ownerFor` |
 | D6 | `TabWorkspace` finds a page by path with the same loop nine times, repeats the for-each-editor loop eight times beside an `editors()` function, and has open-or-focus twice (`openFile`, `revealDefinition`). "Close the tab, and open an untitled one if none is left" is in five places across `TabWorkspace` and `MainWindow` | M | Fixed |
 | D7 | `ExplorerModel` builds a virtual-folder node in two places, moves a row between parents in two, and sorts files into group buckets in two | S | Fixed |
@@ -104,7 +106,7 @@ Autocomplete, syntax checks, the agent, and menu commands follow the rule: the e
 
 | Id | Finding | Size | Outcome |
 | --- | --- | --- | --- |
-| G1 | `m_orchestrator != nullptr` is checked 20 times in `CommandRunner`, `SyntaxRunner`, `JsonLineProcess`, `CodeEditor`, and `SymbolIndex`. The orchestrator is set once, before anything runs, in the application and in every test | S | Fixed in the files this refactor rewrote (`CodeEditor`, `SymbolIndex`); Open in the three process clients, with D2 |
+| G1 | `m_orchestrator != nullptr` is checked 20 times in `CommandRunner`, `SyntaxRunner`, `JsonLineProcess`, `CodeEditor`, and `SymbolIndex`. The orchestrator is set once, before anything runs, in the application and in every test | S | Fixed in `SymbolIndex` and `TabWorkspace`, which now take the orchestrator in their constructors. Not a guard in `CodeEditor`: the two sides of the Diff tab are editors with no orchestrator, and the header now says so. Open in the three process clients, with D2 |
 | G2 | Pool tasks check `QCoreApplication::instance()` for null 8 times. The orchestrator waits for its pool before the application object goes | S | Fixed, by D1 |
 | G3 | `CodeEditor` checks `m_completionPopup != nullptr` six times; it is created in the constructor. `m_theme != nullptr` is checked in some paint paths and dereferenced unchecked in others | S | Fixed for the popup. The theme is set by `TabWorkspace` before the editor is shown; its checks stay until the editor takes the theme in its constructor |
 | G4 | `ProcessOrchestrator::submitOnThread` carries a comment about `token > 1` that describes code which is no longer there, and declares `Submission` twice (once in an anonymous namespace, once as a nested struct that inherits it) | S | Fixed |
@@ -117,10 +119,14 @@ Found while reading; not a structure problem.
 | --- | --- | --- | --- |
 | C1 | A failed save loses the document. `DocumentFile::saveBytes` ignores a failed `open` (`io/DocumentFile.cpp:36`), and `TabWorkspace::writePage` then marks the tab unmodified. A read-only file, a full disk, or a share that went away leaves a tab that looks saved; closing it asks nothing, and the session snapshot no longer carries the text. A disk write is the kind of output the happy-path rule says to check | S | Fixed. `save` reports failure, the tab stays modified, and the status bar says the file was not written |
 | C2 | `SessionStore::save` ignores a failed `open` and `commit` the same way. The previous snapshot survives, because `QSaveFile` only replaces it on success | S | Open. Nothing is lost; nothing is reported either |
+| C3 | Renaming a folder in the explorer gave the files shown in its virtual folders a path through the group's name (`sub/Notes/file` for `sub/file`), because the rename rewrote every row's path as its parent's path plus its name. Found while changing the lookup in M4 | S | Fixed, with a test |
+| C4 | The agent's write was answered as done whether or not the file was written, on both paths: an open editor's save and a file written on the pool | S | Fixed. A write the disk refuses is answered with an error |
 
 ## Tests
 
 Every suite opens with what it confirms and why it exists, and each case carries its reasoning, which is the standard the project asks for. Nothing needs rewriting.
+
+Added with the refactor: `IoTests` (how paths compare, and that a save reports whether the file was written) and a case in `ExplorerModelTests` (a file in a virtual folder is found by its real path, and keeps it when its folder is renamed).
 
 What has no test:
 
@@ -131,7 +137,8 @@ What has no test:
 | `Highlighter` fold levels | The README calls it the single authority, and the state is bit-packed | Fold level per line for one file of each fold mode |
 | `DocumentFile` | Encoding, BOM, and line-ending round trips decide whether Save changes a file it should not | Round-trip each encoding and ending |
 | `CommandRunner`, `SyntaxRunner`, `CompletionSession` | Restart-while-running and stop paths; blocks D2 | A shell one-liner per case, as `GitClientTests` does with git |
-| `TabWorkspace`, `CodeEditor`, `MainWindow` | The classes this refactor changed most | Needs `QApplication` in the test; start with `TabWorkspace` open, save, close, and restore |
+| `ProcessRouter` | A key must reach the feature that registered it and no other: `agent` is not `agent-terminal:t1` | A few keys against a few routes |
+| `TabWorkspace`, `CodeEditor`, `MainWindow`, and the controllers | The classes this refactor changed most | Needs `QApplication` in the test; start with `TabWorkspace` open, save, close, and restore. The controllers were written to take what they need in their constructors, so each can be built with a real `TabWorkspace` and a fake script |
 
 ## Questions for you
 

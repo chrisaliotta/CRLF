@@ -83,7 +83,7 @@ GitController::GitController(SourceControl *sourceControl, SourceControlPanel *p
             m_sourceControl->refresh(root);
     });
 
-    router->add(QStringLiteral("git:"), {[this](const QString &key) {
+    router->add(GitClient::keyPrefix(), {[this](const QString &key) {
                     QMetaObject::invokeMethod(m_client, [client = m_client, key] { client->cancel(key); },
                                               Qt::QueuedConnection);
                 },

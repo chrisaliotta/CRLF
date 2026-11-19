@@ -315,6 +315,9 @@ if(CRLF_BUILD_TESTS)
         add_test(NAME ${name} COMMAND ${name})
     endfunction()
 
+    # How paths are compared, and that a save reports whether it was written.
+    crlf_test(IoTests crlf_io)
+
     # git output parsing, repository discovery, and the line diff.
     crlf_test(GitTests crlf_git)
 

@@ -41,6 +41,9 @@ public:
     explicit GitClient(QObject *parent = nullptr);
     ~GitClient() override;
 
+    // The family of Processes keys its jobs share. Each job has its own.
+    static QString keyPrefix() { return QStringLiteral("git:"); }
+
     void setOrchestrator(ProcessOrchestrator *orchestrator) { m_orchestrator = orchestrator; }
 
     // Waits behind any job already queued for the same repository. A status

@@ -14,7 +14,7 @@ After several cycles of AI-assisted feature work, `app/` held 37 classes for six
 - Includes point downward only, in the order `app` → features → `workspace` → `editor`, `hex`, `terminal`, `project` → `syntax`, `process` → `io`. Only `app/` includes `app/`.
 - A feature that runs a program is a session on the orchestrator thread, a controller on the UI thread, and a panel. The controller holds the feature's state.
 - `MainWindow` constructs the modules and connects them. It holds widgets, actions, and controllers, and nothing else.
-- CMake builds a static library per module, so a source file that reaches upward fails to link.
+- CMake builds a static library per module up to `workspace/`, and for the widget-free part of each feature, so a source file in one of them that reaches upward fails to link.
 
 ## Rationale
 
@@ -31,7 +31,7 @@ After several cycles of AI-assisted feature work, `app/` held 37 classes for six
 
 ## Consequences
 
-- Four cross-feature includes are allowed and are listed in [architecture.md](../architecture.md#which-module-may-include-which). A fifth needs a record.
+- Three cross-feature includes are allowed and are listed in [architecture.md](../architecture.md#which-module-may-include-which). Another needs a record.
 - A new feature adds a folder and a row in that document.
 - `agent/`, `git/`, and `project/` each hold a widget-free core that is a library and UI files that are compiled into the application. The split is by file, not by folder.
 - Processes page routing moved from string parsing in `MainWindow` to `ProcessRouter`, where each feature registers its key prefix.

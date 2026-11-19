@@ -131,6 +131,36 @@ private slots:
         QVERIFY(!m_root.exists(QStringLiteral("untitled folder")));
     }
 
+    // A virtual folder is a row with no directory behind it: the files it
+    // shows still live in the folder around it. Opening a file, revealing a
+    // definition, and following a change on disk all look a row up by its
+    // real path, so that lookup has to see through the group. Renaming the
+    // folder from the tree must leave those files at their new real paths,
+    // or the next lookup, and the next rename, would miss them.
+    void aFileInAVirtualFolderKeepsItsRealPath()
+    {
+        FileGroup group;
+        group.name = QStringLiteral("Notes");
+        group.files = {QStringLiteral("inner.txt")};
+        group.recursive = true;
+        m_model->setGroups(m_root.absolutePath(), {group});
+
+        const QString sub = m_root.filePath(QStringLiteral("sub"));
+        const QModelIndex grouped = m_model->existingIndex(sub + QStringLiteral("/inner.txt"));
+        QVERIFY(grouped.isValid());
+        QVERIFY(m_model->isVirtual(grouped.parent()));
+        QCOMPARE(m_model->filePath(grouped), sub + QStringLiteral("/inner.txt"));
+
+        QVERIFY(m_model->setData(m_model->existingIndex(sub), QStringLiteral("moved"), Qt::EditRole));
+        const QString moved = m_root.filePath(QStringLiteral("moved"));
+        QVERIFY(QFile::exists(moved + QStringLiteral("/inner.txt")));
+        QVERIFY(!m_model->existingIndex(sub + QStringLiteral("/inner.txt")).isValid());
+        const QModelIndex followed = m_model->existingIndex(moved + QStringLiteral("/inner.txt"));
+        QVERIFY(followed.isValid());
+        QVERIFY(m_model->isVirtual(followed.parent()));
+        QCOMPARE(m_model->filePath(followed), moved + QStringLiteral("/inner.txt"));
+    }
+
 private:
     ProcessOrchestrator m_orchestrator;
     std::unique_ptr<QTemporaryDir> m_directory;

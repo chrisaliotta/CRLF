@@ -12,7 +12,7 @@ The editor writes one JSON object per line and reads one JSON object per line. `
 
 ## Where it runs
 
-`CompletionSession` is moved onto the orchestrator thread with `SyntaxRunner`. `QProcess` is created there. `start`, `request`, and `stop` are queued from the UI thread and return. Every request is one `CompletionRequest`, built by `MainWindow::sendCompletion` from the editor's path, caret, revision, and buffer. The reply signals are queued back, and `MainWindow::applyCompletion` is the only place that fills the popup.
+`CompletionSession` is moved onto the orchestrator thread with `SyntaxRunner`. `QProcess` is created there. `start`, `request`, and `stop` are queued from the UI thread and return. Every request is one `CompletionRequest`, built by `CompletionController::send` from the editor's path, caret, revision, and buffer. The reply signals are queued back, and `CompletionController::applyCompletion` is the only place that fills the popup.
 
 The request carries the buffer. A tool that opened `${file}` would complete the saved copy and miss unsaved edits. A `resolve` does not carry it, because it names a row of a list the script already has. When the session is running in a WSL distro, a `\\wsl.localhost` path is sent as the Linux path (`/home/...`), because the language server is a Linux process and cannot open the Windows UNC path. The session remembers which editor path each of those was, so a reply about `/home/...` is delivered under the path the editor uses. `revision` is `QTextDocument::revision()` at send time. A reply whose id or revision is older than the buffer is dropped. Lists, signatures, and documentation each count their own ids, so asking for one does not cancel another. Switching tabs drops whatever is still on its way.
 
@@ -79,13 +79,13 @@ The status bar has one field. It is about the tab in front:
 
 On a page that is not an editor, such as Processes, the field shows the session's Activity instead. With completion off the field is hidden.
 
-`MainWindow` keeps the states in a map from path to `CompletionFileState` and empties it when the session starts again. `ProcessOrchestrator` knows nothing about completion.
+`CompletionController` keeps the states in a map from path to `CompletionFileState` and empties it when the session starts again. `ProcessOrchestrator` knows nothing about completion.
 
 The Activity column on the Processes page is a summary of the servers, written as a `CRLF_STATUS:` line: `servers: 2 ready, 1 starting`. It is followed by the first of any extra notes: `scanning for C# projects`, `analyzing 40/79` or the server's own `$/progress` text, or a missing toolchain.
 
 ## Asking
 
-The 100ms timer stays on the editor. It does not kill or start a process. It asks `MainWindow` to queue a request.
+The 100ms timer stays on the editor. It does not kill or start a process. It asks `CompletionController` to queue a request.
 
 - **Ctrl+Space** asks at once.
 - **A trigger character** asks for the names that can follow it. The characters come from the server, in the `triggers` of the file's state: `.` and a space for OmniSharp. The request carries `"trigger"`, and the server decides whether that character means anything where it was typed. A space after `new` returns the types that can be constructed. A space anywhere else returns nothing, and the list stays closed.

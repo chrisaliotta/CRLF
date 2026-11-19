@@ -2,7 +2,7 @@
 
 `.crlf` is a file extension and a folder name. A project's settings are every `<name>.crlf` file in its root, merged into one. The folder named `.crlf` beside them holds what the project keeps for the editor and its agents. The editor has settings of its own in an application file, `application.crlf` unless another is chosen, which apply where a project has none or asks for them.
 
-Each file is JSON. The parser in `io/ProjectCommands.cpp` is the list of keys that do anything, and `io/ProjectMerge.cpp` is how several files become one. A key that is not in that list is kept when a file is rewritten and is otherwise ignored.
+Each file is JSON. The parser in `project/ProjectCommands.cpp` is the list of keys that do anything, and `project/ProjectMerge.cpp` is how several files become one. A key that is not in that list is kept when a file is rewritten and is otherwise ignored.
 
 Menus, variables, and how a command runs are in [commands.md](commands.md). Checks are in [diagnostics.md](diagnostics.md). Completion is in [autocomplete.md](autocomplete.md). Definition links are in [navigation.md](navigation.md). Source control is in [git.md](git.md). The Agent panel is in [agent.md](agent.md), and the shipped agent's tools and code index are in [agent-tools.md](agent-tools.md).
 
@@ -55,7 +55,7 @@ The workspace files are taken in file-name order, ignoring case, so `local.crlf`
 
 One name is an exception. A file named `application.crlf` in a project root is the workspace's own copy of the application settings, put there by [Copy Application Files to Workspace](#copy-application-files-to-workspace). It is the base the workspace's other files adjust, so it is read after all of them, although its name sorts first. A root with `application.crlf`, `local.crlf`, and `workspace.crlf` is read as `local.crlf`, `workspace.crlf`, `application.crlf`. It is a workspace file like the others: it applies without `inherit`, and the application folder's file is still merged after it only when `inherit` is set.
 
-The files are read again when the explorer folder changes, when the current tab changes, when a document is saved, when a file in use changes on disk, when a file is added to the project root or removed from it, when a virtual folder or an icon mapping is saved from the UI, and after Copy Application Files to Workspace. The read runs off the UI thread. A newer read replaces an older one that has not been applied yet.
+The files are read again when the explorer folder changes, when the current tab changes while no folder is scoped (the project is then found from the file in front), when a document is saved, when a file in use changes on disk, when a file is added to the project root or removed from it, when a virtual folder or an icon mapping is saved from the UI, and after Copy Application Files to Workspace. The read runs off the UI thread. A newer read replaces an older one that has not been applied yet.
 
 The watcher holds the settings files in use, the files listed under `watch` by `syntax` and `autocomplete`, and the project root folder. A change to one of the files restarts the services. A change to the folder reloads the settings and restarts a service only when its own settings changed. The active application file is watched while it is in use. The application folder itself is not watched, because the session file is rewritten there every 30 seconds.
 

@@ -25,9 +25,9 @@ User-facing behavior is described in [README.md](../README.md) and the `.crlf` k
 | `editor/TailwindNames.*` | Maps a Tailwind class to the theme variables it reads |
 | `editor/ExternalLookup.*` | Click-time search under `node_modules`. Runs only on a worker |
 | `editor/CodeEditor.*` | Picks the name under the pointer, asks the index, draws the underline, and emits the click |
-| `app/TabWorkspace.*` | Owns the index, opens the target tab, starts and cancels external lookups |
-| `app/ExplorerPanel.*` | `reveal(path)` selects the opened file in the tree |
-| `io/ProjectCommands.*` | `.crlf` keys `navigation` and `externalNavigation` |
+| `workspace/TabWorkspace.*` | Owns the index, opens the target tab, starts and cancels external lookups |
+| `explorer/ExplorerPanel.*` | `reveal(path)` selects the opened file in the tree |
+| `project/ProjectCommands.*` | `.crlf` keys `navigation` and `externalNavigation` |
 
 ```mermaid
 flowchart LR
@@ -65,7 +65,7 @@ Every async scan carries a generation number (`m_walkGeneration`, `m_fileGenerat
 
 ### Posting back: `QCoreApplication::instance()`, not `this`
 
-Workers post results with `QMetaObject::invokeMethod(QCoreApplication::instance(), lambda, Qt::QueuedConnection)` and check a `QPointer<SymbolIndex>` **inside** the lambda.
+Workers post results with `postToUi(owner, lambda)` from `process/UiPost.h`. It calls `QMetaObject::invokeMethod(QCoreApplication::instance(), ..., Qt::QueuedConnection)` and checks the `QPointer` to the owner **inside** that call, before running the lambda.
 
 Posting to `alive.data()` after checking the pointer on the worker is a race: the GUI thread can destroy the index between the check and the call. That caused a SIGSEGV when closing the app under the debugger. The application object outlives the window, so posting to it is always safe, and the `QPointer` check runs on the UI thread where destruction also happens.
 

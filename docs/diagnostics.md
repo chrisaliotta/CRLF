@@ -15,14 +15,14 @@ User-facing behavior is described in [README.md](../README.md) and the `syntax` 
 
 | File | Role |
 | --- | --- |
-| `io/ProjectCommands.*` | The `syntax` key: `enabled`, `command` (a string, or a `windows` and `wsl` pair), `cwd`, `watch` |
+| `project/ProjectCommands.*` | The `syntax` key: `enabled`, `command` (a string, or a `windows` and `wsl` pair), `cwd`, `watch` |
 | `editor/Diagnostic.*` | The span struct and `diagnosticsFromJson` |
-| `app/SyntaxRunner.*` | One short process per editor. Stdin is the buffer, stdout is the array |
+| `services/SyntaxRunner.*` | One short process per editor. Stdin is the buffer, stdout is the array |
+| `services/SyntaxController.*` | Takes the project's settings, starts a check, files the result, and keeps the Problems rows of each editor |
 | `editor/CodeEditor.*` | 500ms timer, wavy underlines, gutter squares, hover tip |
-| `app/ProblemsPanel.*` | Directory, then file, then span |
-| `app/BottomPanel.*` | Problems page beside Output and Terminal |
-| `app/MainWindow.*` | Applies the project settings, starts a check, files the result |
-| `app/TabWorkspace.*` | Forwards editor signals, drops a closed tab's rows, jumps to a row |
+| `workspace/ProblemsPanel.*` | Directory, then file, then span |
+| `workspace/BottomPanel.*` | Problems page beside Output and Terminal |
+| `workspace/TabWorkspace.*` | Forwards editor signals, says when a tab closes, jumps to a row |
 | `scripts/syntax.sh` | Linux example: clang, csc or the .NET SDK, and `node --check`, each when that tool is installed |
 
 ```mermaid

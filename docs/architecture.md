@@ -16,11 +16,11 @@ Each folder at the repository root is one module. A feature's widgets, its contr
 | `hex/` | The hex view | `HexView` |
 | `terminal/` | The interactive shell | `ConPtySession`, `TerminalView`, `TerminalPanel` |
 | `workspace/` | The open documents and the panes around them | `TabWorkspace`, `DocumentTabBar`, `DiffView`, `FindBar`, `ProcessesPanel`, `BottomPanel`, `OutputPanel`, `ProblemsPanel` |
-| `services/` | Programs the project runs: autocomplete, syntax checks, menu commands | `CompletionSession`, `CompletionController`, `SyntaxRunner`, `SyntaxController`, `CommandRunner` |
-| `explorer/` | The folder tree and file icons | `ExplorerPanel`, `ExplorerModel`, `FolderWatch`, `FileIconTheme`, `TemplateDialog` |
+| `services/` | Programs the project runs: autocomplete, syntax checks, menu commands | `CompletionSession`, `CompletionController`, `SyntaxRunner`, `SyntaxController`, `CommandRunner`, `CommandController` |
+| `explorer/` | The folder tree and file icons | `ExplorerPanel`, `ExplorerModel`, `FolderWatch`, `FileIconTheme`, `IconThemes`, `TemplateDialog` |
 | `git/` | Source control | `GitTypes`, `GitParse`, `GitDiscovery`, `GitClient`, `SourceControl`, `SourceControlPanel`, `GitController` |
 | `agent/` | The Agent Client Protocol and the Agent panel | `JsonRpc`, `AcpTypes`, `AgentPermissions.h`, `AgentPolicy`, `AgentSession`, `AgentTerminals`, `AgentHost`, `AgentController`, `AgentPanel` |
-| `app/` | The window. It builds every module and connects them | `main.cpp`, `MainWindow`, `Actions`, `TitleBar`, `SingleInstance`, `OpenWith` |
+| `app/` | The window. It builds every module and connects them | `main.cpp`, `MainWindow`, `ChromeStyle`, `Actions`, `TitleBar`, `SingleInstance`, `OpenWith` |
 
 `scripts/`, `resources/`, `packaging/`, `tests/`, and `third_party/` are described in the [README](../README.md).
 
@@ -69,14 +69,13 @@ The rules the diagram stands for:
 1. **Nothing but `app/` includes `app/`.** `MainWindow` is the one place that knows every feature. A feature that needs something from the window is given it in its constructor.
 2. **`io/`, `process/`, and `syntax/` include nothing above themselves.** They are what the tests build without a window.
 3. **A feature may use `workspace/`.** The agent, the completion controller, and git all act on the open documents, and that is what `TabWorkspace` is.
-4. **One feature including another is allowed when it is constructed with it, and is written down here.** There are four:
+4. **One feature including another is allowed when it is constructed with it, and is written down here.** There are three:
    - `agent/AgentHost` uses `git/SourceControl` and `terminal/TerminalPanel`, because the agent can ask for git status and the terminal's text.
-   - `explorer/ExplorerPanel` uses `git/GitTypes.h` for the change badge it draws.
-   - `git/GitController` uses `explorer/ExplorerPanel` to hand it those badges.
-   - `project/ProjectCommands.h` uses `agent/AgentPermissions.h`, a header of two enums and a struct, because an `agents` entry carries permissions.
+   - `explorer/ExplorerPanel` uses `git/GitTypes.h` for the change badge it draws. `MainWindow` carries the badges from `GitController` to the explorer, so `git/` does not include `explorer/`.
+   - `project/ProjectCommands.h` uses `agent/AgentPermissions.h`, a header of two enums and a struct with no code behind it, because an `agents` entry carries permissions.
 5. **Inside a feature folder, the files with no widgets include only the modules below the features.** In `agent/` that is the protocol, the policy, the session, and its terminals; in `git/` the parsers, the search, and the client; in `project/` everything but `TrustBar` and `ProjectController`. These are the parts the tests link.
 
-`CMakeLists.txt` builds one static library per module up to `workspace/`, and one for the widget-free part of each feature, so a `.cpp` that reaches upward fails to link.
+`CMakeLists.txt` builds a static library for each module from `io/` to `workspace/` and for `explorer/`, and one for the widget-free part of `agent/`, `git/`, and `project/`. A library links only the libraries it may include, so a `.cpp` in one of them that reaches upward fails to link. The controllers and panels of those three features, and all of `services/`, are compiled into the application with `app/`; for them the diagram is kept by review.
 
 ## The shape of a feature
 
@@ -98,12 +97,14 @@ flowchart LR
 ```
 
 - **Session or runner** (`AgentSession`, `CompletionSession`, `SyntaxRunner`, `CommandRunner`, `GitClient`). Owns the child process. Lives on the orchestrator thread. Has no widgets and knows nothing about tabs. Speaks in plain structs.
-- **Controller** (`AgentController`, `CompletionController`, `SyntaxController`, `GitController`, `ProjectController`). Lives on the UI thread. Holds the feature's state: what is enabled, which request is the newest, what the session last reported. Every call to the session is queued; every signal from it arrives queued.
+- **Controller** (`AgentController`, `CompletionController`, `SyntaxController`, `CommandController`, `GitController`, `ProjectController`). Lives on the UI thread. Holds the feature's state: what is enabled, which request is the newest, what the session last reported. Every call to the session is queued; every signal from it arrives queued.
 - **Panel or editor**. Draws. Emits what the user did. Holds no feature state beyond what it shows.
 
-`MainWindow` constructs the three, hands each what it needs, and connects signals between features. It holds no feature state. A member added to `MainWindow` that is not a widget, an action, or a controller is in the wrong class.
+`MainWindow` constructs the three, hands each what it needs, and connects signals between features. It holds no feature state. A member added to `MainWindow` that is not a widget, an action, or a controller is in the wrong class. What a controller needs from the window (the `${...}` variables of the document in front, whether a command may start) is given to its constructor as a function.
 
-A feature that shows rows on the Processes page registers its key prefix with `ProcessRouter`, with what Cancel and Reload do. `MainWindow` does not parse keys.
+A feature that shows rows on the Processes page registers its key prefix with `ProcessRouter`, with what Cancel and Reload do, and names its key with a function on its runner (`SyntaxRunner::keyFor`, `CommandRunner::keyFor`, `CompletionSession::key`, `AgentSession::key`). `MainWindow` does not parse keys.
+
+The project is the one thing every feature takes part in. `ProjectController` reads the `.crlf` files and announces the result twice: `loaded`, with the settings that only change what is shown, and `executablesChanged`, with what may run. `MainWindow::applyProject` and `applyExecutables` hand each part to its feature.
 
 ## Threading
 
@@ -115,6 +116,8 @@ A feature that shows rows on the Processes page registers its key prefix with `P
 - A result carries what it was computed for (a document revision, a generation, a token) and is dropped when that is no longer current. There are no locks around UI state.
 
 The findings list where file work still runs on the UI thread (T2 to T5, T7 to T9). New code does not add to that list.
+
+A tab change does not reload the project while a folder is scoped ([decision 0019](decisions/0019-a-tab-change-reloads-the-project-only-without-a-folder.md)). Work that runs on every tab switch or every cursor move is held to the same standard as work at startup.
 
 ## Validation
 
@@ -141,7 +144,7 @@ Readability wins by default. These are the places where speed was chosen over th
 | --- | --- |
 | `syntax/Highlighter` | Lexer state, embedded-language index, and fold depth are bit-packed into one block state so an edit rehighlights only as far as it has to. A large file is highlighted 200 blocks per event-loop pass |
 | `editor/FoldingLayout`, `FoldController` | Folding hides blocks in the layout instead of editing the document |
-| `explorer/ExplorerModel` | A re-read changes only the rows that differ, and a path index answers lookups without walking the tree |
+| `explorer/ExplorerModel` | A re-read changes only the rows that differ, and a path is looked up by walking one name per folder level instead of visiting every row ([decision 0020](decisions/0020-explorer-finds-a-path-by-walking-it.md)) |
 | `terminal/TerminalView` | Paints from libvterm's cell grid; no document |
 | `editor/SymbolIndex` | Hover reads hash maps only. The name map is rebuilt whole after each scan, which is the simple choice and a known limit |
 | `process/ProcessLaunch` | Win32 job objects set at process creation, so a child's own children die with it |
@@ -151,7 +154,7 @@ Elsewhere, a clear loop over a `QList` is preferred to a cache, and a function i
 ## Practices
 
 - **One reason to change.** A class that needs a second paragraph to describe is two classes. `MainWindow` is the cautionary example.
-- **Say it once.** Before writing a helper, search for it: path comparison is `io/PathCompare.h`, name patterns are `io/NamePattern.h`, posting to the UI thread is `process/UiPost.h`, a process key is named by the runner that owns it.
+- **Say it once.** Before writing a helper, search for it: path comparison is `io/PathCompare.h`, name patterns are `io/NamePattern.h`, posting to the UI thread is `process/UiPost.h`, a process key is named by the runner that owns it, an editor's text for a script is `CodeEditor::bufferText`, and "the open document on this path" is `TabWorkspace::editorForPath`.
 - **Hard dependencies are fine.** A class takes the concrete class it works with. An interface is added when there are two implementations, not before.
 - **Constructors take what the object cannot work without.** A setter called once after construction, followed by null checks everywhere, is a constructor argument that was missed.
 - **Comments say why.** What the code does is the code's job. The existing comments are the standard: they record the constraint, the platform quirk, or the bug that shaped the line.

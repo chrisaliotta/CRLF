@@ -36,12 +36,6 @@ bool isPageModified(QWidget *page)
     return static_cast<HexView *>(page)->isModified();
 }
 
-// Absolute, forward-slashed form for comparing paths from dialogs, the
-// command line (backslashes), and the explorer. Untitled documents have none.
-QString normalizedPath(const QString &path)
-{
-    return path.isEmpty() ? QString() : QFileInfo(path).absoluteFilePath();
-}
 
 void setPageModified(QWidget *page, bool modified)
 {
@@ -110,7 +104,7 @@ TabWorkspace::TabWorkspace(const LanguageRegistry *registry, const Theme *theme,
             m_fileWatcher->addPath(path);
         QTimer::singleShot(100, this, [this, path] {
             if (QFileInfo::exists(path))
-                m_fileWatcher->addPath(normalizedPath(path));
+                m_fileWatcher->addPath(absolutePath(path));
             reloadExternal(path);
         });
     });
@@ -193,7 +187,7 @@ QString TabWorkspace::ownerFor(QWidget *page) const
 QWidget *TabWorkspace::pageForPath(const QString &path) const
 {
     // An untitled document has no path, and no path names it.
-    const QString absolute = normalizedPath(path);
+    const QString absolute = absolutePath(path);
     if (absolute.isEmpty())
         return nullptr;
     for (auto it = m_pages.cbegin(); it != m_pages.cend(); ++it) {
@@ -216,7 +210,7 @@ void TabWorkspace::newDocument()
 
 void TabWorkspace::openFile(const QString &path)
 {
-    openThen(normalizedPath(path), QStringLiteral("Open file"), [](QWidget *) {});
+    openThen(absolutePath(path), QStringLiteral("Open file"), [](QWidget *) {});
 }
 
 void TabWorkspace::openThen(const QString &absolute, const QString &task, std::function<void(QWidget *page)> then)
@@ -245,12 +239,12 @@ void TabWorkspace::openThen(const QString &absolute, const QString &task, std::f
 
 void TabWorkspace::retargetPath(const QString &from, const QString &to)
 {
-    const QString moved = normalizedPath(from);
+    const QString moved = absolutePath(from);
     for (auto it = m_pages.begin(); it != m_pages.end(); ++it) {
-        const QString path = normalizedPath(it->file.path());
+        const QString path = absolutePath(it->file.path());
         if (!pathInside(path, moved))
             continue;
-        const QString newPath = normalizedPath(to) + path.mid(moved.length());
+        const QString newPath = absolutePath(to) + path.mid(moved.length());
         it->file.setPath(newPath);
         unwatchFile(path);
         watchFile(newPath);
@@ -497,7 +491,7 @@ void TabWorkspace::revealDefinition(const QString &path, quintptr editorId, int 
         arrive(editor);
         return;
     }
-    const QString absolute = normalizedPath(path);
+    const QString absolute = absolutePath(path);
     if (!absolute.isEmpty())
         openThen(absolute, QStringLiteral("Open definition"), arrive);
 }
@@ -519,7 +513,7 @@ void TabWorkspace::applyIndent(CodeEditor *editor, const QString &path)
 void TabWorkspace::watchFile(const QString &path)
 {
     if (!path.isEmpty())
-        m_fileWatcher->addPath(normalizedPath(path));
+        m_fileWatcher->addPath(absolutePath(path));
 }
 
 void TabWorkspace::unwatchFile(const QString &path)
@@ -527,7 +521,7 @@ void TabWorkspace::unwatchFile(const QString &path)
     // Another tab can still be showing the file.
     if (path.isEmpty() || pageForPath(path) != nullptr)
         return;
-    m_fileWatcher->removePath(normalizedPath(path));
+    m_fileWatcher->removePath(absolutePath(path));
 }
 
 void TabWorkspace::forgetCommandPage(QWidget *page)
@@ -586,7 +580,7 @@ bool TabWorkspace::acceptExternalReload(QWidget *page, const QString &path)
 
 void TabWorkspace::reloadExternal(const QString &path)
 {
-    const QString clean = normalizedPath(path);
+    const QString clean = absolutePath(path);
     if (m_reloadPrompt.contains(clean))
         return;
 

@@ -14,6 +14,10 @@ The UI thread may start a debounce timer and call `ProcessOrchestrator::submit`.
 
 A new feature that can run off the UI thread gets a record and a `submit`. It does not construct a `QProcess` or call `QThreadPool::globalInstance()` itself.
 
+A pool task hands its result back with `postToUi(owner, fn)` from `process/UiPost.h`. The call is queued on the application object and checks, on the UI thread, that `owner` is still alive. [Decision 0006](decisions/0006-pool-results-post-to-the-application.md) records the crash that posting to the owner directly caused.
+
+The classes are in `process/`. [architecture.md](architecture.md) says which modules may use them, and [decisions 0002](decisions/0002-nothing-blocks-the-ui-thread.md) and [0004](decisions/0004-one-place-starts-a-child-process.md) record why the rule and the launcher are built this way.
+
 ```mermaid
 flowchart LR
   ui[UI thread] -->|submit| orch[Orchestrator thread]
@@ -34,7 +38,7 @@ The page has three sections. Active lists live records. History lists the last 2
 
 A standard error line that starts with `CRLF_STATUS:` is not logged. The rest of the line becomes the record's Activity, such as `servers: 2 ready`, until the next one. `ProcessOrchestrator::setActivity` sets it from C++.
 
-Cancel and Reload act on the selected Active row. `MainWindow` routes them by key:
+Cancel and Reload act on the selected Active row. Cancel always drops the record. What else each does is registered with `ProcessRouter` by the feature that submits the key, so the window does not know the keys:
 
 | Key | Cancel | Reload |
 | --- | --- | --- |
@@ -50,14 +54,14 @@ Reload starts the command string again, so an edited script is read from disk. N
 
 Restart Services, on Active, needs no selection. It starts autocomplete again and checks every open editor, for whichever of the two the project enables. Those are the processes that run without being chosen from a menu, so this brings them back after a Cancel. Menu commands are left alone, and so is the agent, because a new session ends the conversation. A project script or command line that is not the pin last trusted does not start; the trust bar is what allows it. See [crlf.md](crlf.md#workspace-trust).
 
-`ProcessLaunch` is the one place a child process is started: `cmd.exe`, `bash` inside a distro, or a program with plain arguments, each inside a kill-on-close job. `CommandRunner`, `SyntaxRunner`, `JsonLineProcess`, `AgentTerminals`, and `GitClient` each hold one per process. `JsonLineProcess` is the long-lived process that reads and writes one JSON object per line; the autocomplete session and the agent are each one. Stopping a process closes the kill-on-close job and calls `QProcess::kill()` on the orchestrator thread. It does not wait. The WSL process-group kill is started there and not waited on. A replacement check starts from the `finished` handler on that same thread.
+`ProcessLaunch` is the one place a child process the editor owns is started: `cmd.exe`, `bash` inside a distro, or a program with plain arguments, each inside a kill-on-close job. Two starts are outside it on purpose: Reveal in File Explorer starts `explorer.exe` detached, because that program is not the editor's to stop, and the interactive shell is started by `ConPtySession`, because it needs a pseudoconsole. `CommandRunner`, `SyntaxRunner`, `JsonLineProcess`, `AgentTerminals`, and `GitClient` each hold one per process. `JsonLineProcess` is the long-lived process that reads and writes one JSON object per line; the autocomplete session and the agent are each one. Stopping a process closes the kill-on-close job and calls `QProcess::kill()` on the orchestrator thread. It does not wait. The WSL process-group kill is started there and not waited on. A replacement check starts from the `finished` handler on that same thread.
 
 ## What runs where
 
 | Work | How it is submitted | What stays on the UI thread |
 | --- | --- | --- |
-| Syntax check | `SyntaxRunner` on the orchestrator thread, after the editor's 500ms idle timer | `MainWindow::applySyntax` draws marks and updates Problems |
-| Completion | `CompletionSession` on the orchestrator thread. The process stays up; each request is one JSON line | `MainWindow::applyCompletion` fills the popup |
+| Syntax check | `SyntaxRunner` on the orchestrator thread, after the editor's 500ms idle timer | `SyntaxController::apply` draws marks and updates Problems |
+| Completion | `CompletionSession` on the orchestrator thread. The process stays up; each request is one JSON line | `CompletionController::applyCompletion` fills the popup |
 | Menu command | `CommandRunner` on the orchestrator thread | Output chunks and exit state, which the Output page already displays |
 | Agent | `AgentSession` on the orchestrator thread. The process stays up; it speaks JSON-RPC, one object per line. See [agent.md](agent.md) | `AgentHost` answers the agent's requests; `AgentPanel` draws the transcript |
 | Agent command | `AgentTerminals` on the orchestrator thread, one process per `terminal/create` | The Output log `agent: <command>` |

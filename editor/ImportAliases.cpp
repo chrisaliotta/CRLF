@@ -1,5 +1,7 @@
 #include "editor/ImportAliases.h"
 
+#include "io/PathCompare.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -13,22 +15,6 @@
 
 namespace {
 
-QString absolutePath(const QString &path)
-{
-    return path.isEmpty() ? QString() : QDir::cleanPath(QFileInfo(path).absoluteFilePath());
-}
-
-bool insideRoot(const QString &root, const QString &path)
-{
-    if (root.isEmpty() || path.isEmpty())
-        return false;
-    const QString normal = absolutePath(path);
-    if (normal.compare(root, Qt::CaseInsensitive) == 0)
-        return true;
-    const QString slash = root + QLatin1Char('/');
-    const QString back = root + QLatin1Char('\\');
-    return normal.startsWith(slash, Qt::CaseInsensitive) || normal.startsWith(back, Qt::CaseInsensitive);
-}
 
 QByteArray stripJsonComments(const QByteArray &input)
 {
@@ -231,7 +217,7 @@ ImportAliases importAliasesFor(const QString &projectRoot, const QString &fromFi
     ImportAliases aliases;
     const QString fileDir = absolutePath(QFileInfo(fromFile).absolutePath());
     QString root = absolutePath(projectRoot);
-    if (!root.isEmpty() && !insideRoot(root, fileDir) && root.compare(fileDir, Qt::CaseInsensitive) != 0)
+    if (!root.isEmpty() && !pathInside(fileDir, root))
         root.clear();
 
     if (root.isEmpty()) {
