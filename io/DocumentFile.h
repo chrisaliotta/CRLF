@@ -14,10 +14,12 @@ public:
     explicit DocumentFile(const QString &path);
 
     QString load();
-    void save(const QString &text) const;
+    // False when the file could not be written: a read-only file, a full
+    // disk, a share that went away. Nothing else reports a failed save.
+    bool save(const QString &text) const;
 
     QByteArray loadBytes() const;
-    void saveBytes(const QByteArray &bytes) const;
+    bool saveBytes(const QByteArray &bytes) const;
     // Detects encoding and line endings from the bytes (updating this
     // file's state) and returns LF-normalized text.
     QString decode(const QByteArray &bytes);

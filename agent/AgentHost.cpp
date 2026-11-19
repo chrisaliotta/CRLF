@@ -1,16 +1,16 @@
 #include "agent/AgentHost.h"
 
 #include "agent/AgentPanel.h"
-#include "process/ProcessOrchestrator.h"
-#include "git/SourceControl.h"
-#include "workspace/TabWorkspace.h"
-#include "terminal/TerminalPanel.h"
 #include "editor/CodeEditor.h"
-#include "io/LineDiff.h"
+#include "git/SourceControl.h"
 #include "io/DocumentFile.h"
 #include "io/FileOperations.h"
+#include "io/LineDiff.h"
+#include "process/ProcessOrchestrator.h"
+#include "process/UiPost.h"
+#include "terminal/TerminalPanel.h"
+#include "workspace/TabWorkspace.h"
 
-#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -161,14 +161,20 @@ void AgentHost::reviewWrite(const AgentRequest &request, const QString &path, co
 void AgentHost::applyWrite(const AgentRequest &request, const QString &path, const QString &text)
 {
     const QJsonValue id = request.id;
+    // The disk can refuse: a read-only file, or a folder that cannot be made.
+    const auto answer = [this, id, path](bool written) {
+        if (written)
+            reply(id, QJsonObject());
+        else
+            reject(id, RpcCode::Internal, QStringLiteral("%1 could not be written").arg(path));
+    };
     if (CodeEditor *editor = m_tabs->editorForPath(path)) {
-        m_tabs->writeEditor(editor, text);
-        reply(id, QJsonObject());
+        answer(m_tabs->writeEditor(editor, text));
         return;
     }
     QPointer<AgentHost> alive(this);
     m_orchestrator->submit(QStringLiteral("agent-io:%1").arg(++m_reads), QStringLiteral("Agent write"), shown(path), 0,
-                           path, [alive, id, path, text] {
+                           path, [alive, answer, path, text] {
         DocumentFile file(path);
         if (QFileInfo::exists(path)) {
             file.load();
@@ -176,13 +182,11 @@ void AgentHost::applyWrite(const AgentRequest &request, const QString &path, con
             QDir().mkpath(QFileInfo(path).absolutePath());
             file.decode(text.toUtf8());
         }
-        file.save(text);
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [alive, id] {
-            if (alive.isNull())
-                return;
-            alive->reply(id, QJsonObject());
+        const bool written = file.save(text);
+        postToUi(alive, [alive, answer, written] {
+            answer(written);
             alive->m_sourceControl->refresh();
-        }, Qt::QueuedConnection);
+        });
     });
 }
 
@@ -199,9 +203,7 @@ void AgentHost::deleteFile(const AgentRequest &request)
                                0, path, [alive, id, path] {
             const bool exists = QFileInfo(path).isFile();
             const bool removed = exists && FileOperations::remove(path);
-            QMetaObject::invokeMethod(QCoreApplication::instance(), [alive, id, path, exists, removed] {
-                if (alive.isNull())
-                    return;
+            postToUi(alive, [alive, id, path, exists, removed] {
                 if (!exists) {
                     alive->reject(id, RpcCode::NotFound, QStringLiteral("%1 does not exist").arg(path));
                     return;
@@ -213,7 +215,7 @@ void AgentHost::deleteFile(const AgentRequest &request)
                 }
                 alive->reply(id, QJsonObject());
                 alive->m_sourceControl->refresh();
-            }, Qt::QueuedConnection);
+            });
         });
     });
 }
@@ -273,12 +275,10 @@ void AgentHost::editorState(const AgentRequest &request)
         QJsonObject state{{QStringLiteral("files"), files}};
         if (CodeEditor *editor = m_tabs->currentEditor(); editor != nullptr && !editor->filePath().isEmpty()) {
             const QTextCursor cursor = editor->textCursor();
-            QString selection = cursor.selectedText();
-            selection.replace(QChar(0x2029), QLatin1Char('\n'));
             state.insert(QLatin1String("activeFile"), agentPath(m_root, editor->filePath()));
             state.insert(QLatin1String("line"), cursor.blockNumber() + 1);
             state.insert(QLatin1String("column"), cursor.positionInBlock() + 1);
-            state.insert(QLatin1String("selection"), selection);
+            state.insert(QLatin1String("selection"), editor->selectedTextPlain());
         }
         reply(id, state);
     });
@@ -401,10 +401,7 @@ void AgentHost::currentText(const QString &path, std::function<void(bool exists,
         const bool exists = QFileInfo(path).isFile();
         DocumentFile file(path);
         const QString text = exists ? file.load() : QString();
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [alive, done, exists, text] {
-            if (!alive.isNull())
-                done(exists, text);
-        }, Qt::QueuedConnection);
+        postToUi(alive, [done, exists, text] { done(exists, text); });
     });
 }
 

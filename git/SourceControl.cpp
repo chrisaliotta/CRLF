@@ -1,11 +1,12 @@
 #include "git/SourceControl.h"
 
-#include "process/ProcessOrchestrator.h"
 #include "git/GitDiscovery.h"
 #include "git/GitParse.h"
 #include "io/DocumentFile.h"
+#include "io/PathCompare.h"
+#include "process/ProcessOrchestrator.h"
+#include "process/UiPost.h"
 
-#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QPointer>
@@ -116,10 +117,10 @@ void SourceControl::discover()
                            QDir::toNativeSeparators(scope), 0, QStringLiteral("depth %1").arg(depth),
                            [alive, generation, scope, depth, hide] {
                                const QStringList roots = findRepositories(scope, depth, hide);
-                               QMetaObject::invokeMethod(QCoreApplication::instance(), [alive, generation, roots] {
-                                   if (!alive.isNull() && alive->m_generation == generation)
+                               postToUi(alive, [alive, generation, roots] {
+                                   if (alive->m_generation == generation)
                                        alive->applyRoots(roots);
-                               }, Qt::QueuedConnection);
+                               });
                            });
 }
 
@@ -157,12 +158,11 @@ void SourceControl::applyStatus(const QString &root, const GitStatus &status)
 
 QString SourceControl::repositoryFor(const QString &path) const
 {
-    const QString clean = QDir::cleanPath(path);
+    // A nested repository holds the path as well as the one around it. The
+    // innermost wins.
     QString best;
     for (const QString &root : m_roots) {
-        const bool inside = clean.compare(root, Qt::CaseInsensitive) == 0
-                            || clean.startsWith(root + QLatin1Char('/'), Qt::CaseInsensitive);
-        if (inside && root.size() > best.size())
+        if (pathInside(path, root) && root.size() > best.size())
             best = root;
     }
     return best;
@@ -386,10 +386,9 @@ void SourceControl::loadDiff(
                                [alive, pending, done] {
                                    const QList<LineChange> changes =
                                        diffLines(splitLines(pending->left), splitLines(pending->right));
-                                   QMetaObject::invokeMethod(QCoreApplication::instance(), [alive, pending, done, changes] {
-                                       if (!alive.isNull())
-                                           done(pending->left, pending->right, changes);
-                                   }, Qt::QueuedConnection);
+                                   postToUi(alive, [pending, done, changes] {
+                                       done(pending->left, pending->right, changes);
+                                   });
                                });
     };
 
@@ -419,12 +418,10 @@ void SourceControl::loadDiff(
                                    QString text;
                                    if (QFileInfo::exists(path))
                                        text = DocumentFile(path).load();
-                                   QMetaObject::invokeMethod(QCoreApplication::instance(), [alive, pending, finish, text] {
-                                       if (alive.isNull())
-                                           return;
+                                   postToUi(alive, [pending, finish, text] {
                                        pending->right = text;
                                        finish();
-                                   }, Qt::QueuedConnection);
+                                   });
                                });
     }
 }

@@ -2,9 +2,14 @@
 
 #include <QRegularExpression>
 
+bool isWildcard(const QString &pattern)
+{
+    return pattern.contains(QLatin1Char('*')) || pattern.contains(QLatin1Char('?'));
+}
+
 bool namePatternMatches(const QString &pattern, const QString &name)
 {
-    if (!pattern.contains(QLatin1Char('*')) && !pattern.contains(QLatin1Char('?')))
+    if (!isWildcard(pattern))
         return name.compare(pattern, Qt::CaseInsensitive) == 0;
     const QRegularExpression expression(QRegularExpression::wildcardToRegularExpression(pattern),
                                         QRegularExpression::CaseInsensitiveOption);

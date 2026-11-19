@@ -30,6 +30,10 @@ public:
     explicit CommandRunner(QObject *parent = nullptr);
     ~CommandRunner() override;
 
+    // The Processes key of one command, and the family they share.
+    static QString keyFor(const QString &name) { return keyPrefix() + name; }
+    static QString keyPrefix() { return QStringLiteral("command:"); }
+
     void setOrchestrator(ProcessOrchestrator *orchestrator) { m_orchestrator = orchestrator; }
     // requestLaunch reads the providers on this object's thread, then starts
     // the process back here. Restarts take the same path.

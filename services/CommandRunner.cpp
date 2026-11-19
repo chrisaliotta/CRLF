@@ -122,7 +122,7 @@ void CommandRunner::start(const QString &name)
 {
     if (!command(name)) {
         if (m_orchestrator != nullptr) {
-            const QString key = QStringLiteral("command:%1").arg(name);
+            const QString key = keyFor(name);
             m_orchestrator->release(key, m_orchestrator->currentToken(key));
         }
         return;
@@ -190,7 +190,7 @@ void CommandRunner::launch(const QString &name)
                     if (restart)
                         requestLaunch(name);
                     else if (m_orchestrator != nullptr)
-                        m_orchestrator->release(QStringLiteral("command:%1").arg(name), token);
+                        m_orchestrator->release(keyFor(name), token);
                 });
         connect(running->process, &QProcess::errorOccurred, this,
                 [this, name](QProcess::ProcessError error) {
@@ -204,7 +204,7 @@ void CommandRunner::launch(const QString &name)
                     emit stateChanged(name, false, -1);
                     discardPayloads(name);
                     if (m_orchestrator != nullptr)
-                        m_orchestrator->release(QStringLiteral("command:%1").arg(name), failed->token);
+                        m_orchestrator->release(keyFor(name), failed->token);
                 });
     }
 
@@ -212,7 +212,7 @@ void CommandRunner::launch(const QString &name)
     running->restart = false;
     running->token = 0;
     if (m_orchestrator != nullptr) {
-        const QString key = QStringLiteral("command:%1").arg(name);
+        const QString key = keyFor(name);
         running->token = m_orchestrator->currentToken(key);
     }
     running->captureEditor = false;
@@ -228,7 +228,7 @@ void CommandRunner::launch(const QString &name)
 
     if (m_allowed && !m_allowed(QStringLiteral("command:") + name)) {
         if (m_orchestrator != nullptr)
-            m_orchestrator->release(QStringLiteral("command:%1").arg(name), running->token);
+            m_orchestrator->release(keyFor(name), running->token);
         emit stateChanged(name, false, -1);
         return;
     }

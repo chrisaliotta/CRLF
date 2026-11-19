@@ -1,15 +1,15 @@
 #include "workspace/TabWorkspace.h"
 
-#include <QSharedPointer>
-
-#include "workspace/ProcessesPanel.h"
-#include "workspace/DocumentTabBar.h"
-#include "process/ProcessOrchestrator.h"
 #include "editor/CodeEditor.h"
 #include "editor/ExternalLookup.h"
 #include "editor/SymbolIndex.h"
 #include "hex/HexView.h"
+#include "io/PathCompare.h"
+#include "process/ProcessOrchestrator.h"
+#include "process/UiPost.h"
 #include "syntax/LanguageRegistry.h"
+#include "workspace/DocumentTabBar.h"
+#include "workspace/ProcessesPanel.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -23,6 +23,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPointer>
+#include <QSharedPointer>
 #include <QTabBar>
 #include <QToolButton>
 
@@ -50,6 +51,12 @@ void setPageModified(QWidget *page, bool modified)
         static_cast<HexView *>(page)->setModified(modified);
 }
 
+// What the Processes page shows as the owner of work done for a document.
+QString ownerLabel(const QString &title, const QString &path)
+{
+    return path.isEmpty() ? title : title + QStringLiteral(" — ") + path;
+}
+
 } // namespace
 
 TabWorkspace::~TabWorkspace()
@@ -57,10 +64,12 @@ TabWorkspace::~TabWorkspace()
     m_externalGeneration->fetchAndAddOrdered(1);
 }
 
-TabWorkspace::TabWorkspace(const LanguageRegistry *registry, const Theme *theme, QWidget *parent)
+TabWorkspace::TabWorkspace(const LanguageRegistry *registry, const Theme *theme, ProcessOrchestrator *orchestrator,
+                           QWidget *parent)
     : QTabWidget(parent)
     , m_registry(registry)
-    , m_symbols(new SymbolIndex(registry, this))
+    , m_symbols(new SymbolIndex(registry, orchestrator, this))
+    , m_orchestrator(orchestrator)
     , m_theme(theme)
 {
     auto *bar = new DocumentTabBar(this);
@@ -176,6 +185,30 @@ QString TabWorkspace::titleFor(QWidget *page) const
     return it == m_pages.cend() ? QString() : it->title;
 }
 
+QString TabWorkspace::ownerFor(QWidget *page) const
+{
+    return ownerLabel(titleFor(page), fileFor(page).path());
+}
+
+QWidget *TabWorkspace::pageForPath(const QString &path) const
+{
+    // An untitled document has no path, and no path names it.
+    const QString absolute = normalizedPath(path);
+    if (absolute.isEmpty())
+        return nullptr;
+    for (auto it = m_pages.cbegin(); it != m_pages.cend(); ++it) {
+        if (samePath(it->file.path(), absolute))
+            return it.key();
+    }
+    return nullptr;
+}
+
+void TabWorkspace::focusPage(QWidget *page)
+{
+    setCurrentWidget(page);
+    page->setFocus();
+}
+
 void TabWorkspace::newDocument()
 {
     addEditor(DocumentFile(), QString(), QStringLiteral("Untitled %1").arg(++m_untitledCount));
@@ -183,37 +216,30 @@ void TabWorkspace::newDocument()
 
 void TabWorkspace::openFile(const QString &path)
 {
-    const QString absolutePath = normalizedPath(path);
-    for (auto it = m_pages.cbegin(); it != m_pages.cend(); ++it) {
-        if (normalizedPath(it->file.path()).compare(absolutePath, Qt::CaseInsensitive) == 0) {
-            setCurrentWidget(it.key());
-            it.key()->setFocus();
-            return;
-        }
-    }
+    openThen(normalizedPath(path), QStringLiteral("Open file"), [](QWidget *) {});
+}
 
-    const QString title = QFileInfo(absolutePath).fileName();
+void TabWorkspace::openThen(const QString &absolute, const QString &task, std::function<void(QWidget *page)> then)
+{
+    if (QWidget *page = pageForPath(absolute)) {
+        focusPage(page);
+        then(page);
+        return;
+    }
     QPointer<TabWorkspace> alive(this);
-    m_orchestrator->submit(QStringLiteral("open:%1").arg(absolutePath), QStringLiteral("Open file"), title, 0,
-                           absolutePath, [alive, absolutePath] {
-        DocumentFile file(absolutePath);
+    m_orchestrator->submit(QStringLiteral("open:%1").arg(absolute), task, QFileInfo(absolute).fileName(), 0,
+                           absolute, [alive, absolute, then] {
+        DocumentFile file(absolute);
         const QString text = file.load();
-        const QString title = file.fileName();
-        QCoreApplication *app = QCoreApplication::instance();
-        if (app == nullptr)
-            return;
-        QMetaObject::invokeMethod(app, [alive, file, text, title, absolutePath] {
-            if (alive.isNull())
-                return;
-            for (auto it = alive->m_pages.cbegin(); it != alive->m_pages.cend(); ++it) {
-                if (normalizedPath(it->file.path()).compare(absolutePath, Qt::CaseInsensitive) == 0) {
-                    alive->setCurrentWidget(it.key());
-                    it.key()->setFocus();
-                    return;
-                }
-            }
-            alive->addEditor(file, text, title);
-        }, Qt::QueuedConnection);
+        postToUi(alive, [alive, file, text, absolute, then] {
+            // The same file may have been opened while this one was read.
+            QWidget *page = alive->pageForPath(absolute);
+            if (page == nullptr)
+                page = alive->addEditor(file, text, file.fileName());
+            else
+                alive->focusPage(page);
+            then(page);
+        });
     });
 }
 
@@ -222,8 +248,7 @@ void TabWorkspace::retargetPath(const QString &from, const QString &to)
     const QString moved = normalizedPath(from);
     for (auto it = m_pages.begin(); it != m_pages.end(); ++it) {
         const QString path = normalizedPath(it->file.path());
-        if (path.compare(moved, Qt::CaseInsensitive) != 0
-            && !path.startsWith(moved + QLatin1Char('/'), Qt::CaseInsensitive))
+        if (!pathInside(path, moved))
             continue;
         const QString newPath = normalizedPath(to) + path.mid(moved.length());
         it->file.setPath(newPath);
@@ -241,15 +266,6 @@ void TabWorkspace::retargetPath(const QString &from, const QString &to)
     emit statusChanged();
 }
 
-void TabWorkspace::setOrchestrator(ProcessOrchestrator *orchestrator)
-{
-    m_orchestrator = orchestrator;
-    m_symbols->setOrchestrator(orchestrator);
-    for (auto it = m_pages.cbegin(); it != m_pages.cend(); ++it) {
-        if (auto *editor = qobject_cast<CodeEditor *>(it.key()))
-            editor->setOrchestrator(orchestrator);
-    }
-}
 
 void TabWorkspace::showProcesses()
 {
@@ -310,10 +326,8 @@ CodeEditor *TabWorkspace::createEditor(const DocumentFile &file, const QString &
 {
     auto *editor = new CodeEditor(m_registry, this);
     editor->setOrchestrator(m_orchestrator);
-    const QString owner = title.isEmpty() ? file.fileName()
-                                           : file.path().isEmpty() ? title
-                                                                   : title + QStringLiteral(" — ") + file.path();
-    editor->setWorkOwner(owner.isEmpty() ? QStringLiteral("Untitled") : owner);
+    // The page is not registered yet, and setting the text below starts a scan.
+    editor->setWorkOwner(ownerLabel(title, file.path()));
     editor->setTheme(m_theme);
     editor->setLanguage(language != nullptr ? language : m_registry->definitionForPath(file.path()));
     editor->setSymbolIndex(m_symbols);
@@ -384,19 +398,15 @@ QList<CodeEditor *> TabWorkspace::editors() const
 void TabWorkspace::setSyntaxEnabled(bool enabled)
 {
     m_syntaxEnabled = enabled;
-    for (auto it = m_pages.cbegin(); it != m_pages.cend(); ++it) {
-        if (auto *editor = qobject_cast<CodeEditor *>(it.key()))
-            editor->setSyntaxEnabled(enabled);
-    }
+    for (CodeEditor *editor : editors())
+        editor->setSyntaxEnabled(enabled);
 }
 
 void TabWorkspace::setCompletionEnabled(bool enabled)
 {
     m_completion = enabled;
-    for (auto it = m_pages.cbegin(); it != m_pages.cend(); ++it) {
-        if (auto *editor = qobject_cast<CodeEditor *>(it.key()))
-            editor->setCompletionEnabled(enabled);
-    }
+    for (CodeEditor *editor : editors())
+        editor->setCompletionEnabled(enabled);
 }
 
 CodeEditor *TabWorkspace::editorFor(quintptr editorId) const
@@ -410,32 +420,23 @@ CodeEditor *TabWorkspace::editorFor(quintptr editorId) const
 
 CodeEditor *TabWorkspace::editorForPath(const QString &path) const
 {
-    const QString clean = normalizedPath(path);
-    for (auto it = m_pages.cbegin(); it != m_pages.cend(); ++it) {
-        if (normalizedPath(it->file.path()).compare(clean, Qt::CaseInsensitive) == 0)
-            return qobject_cast<CodeEditor *>(it.key());
-    }
-    return nullptr;
+    return qobject_cast<CodeEditor *>(pageForPath(path));
 }
 
-void TabWorkspace::writeEditor(CodeEditor *editor, const QString &text)
+bool TabWorkspace::writeEditor(CodeEditor *editor, const QString &text)
 {
     editor->applyCommandOutput(text);
-    writePage(editor);
+    if (!writePage(editor))
+        return false;
     emit fileSaved(QFileInfo(m_pages[editor].file.path()).absolutePath());
+    return true;
 }
 
 void TabWorkspace::goToDiagnostic(const QString &path, quintptr editorId, int line, int column)
 {
     CodeEditor *editor = editorFor(editorId);
-    if (!editor && !path.isEmpty()) {
-        for (auto it = m_pages.cbegin(); it != m_pages.cend(); ++it) {
-            if (normalizedPath(it->file.path()).compare(normalizedPath(path), Qt::CaseInsensitive) == 0) {
-                editor = qobject_cast<CodeEditor *>(it.key());
-                break;
-            }
-        }
-    }
+    if (!editor)
+        editor = editorForPath(path);
     if (!editor)
         return;
     setCurrentWidget(editor);
@@ -455,22 +456,16 @@ void TabWorkspace::revealExternal(CodeEditor *editor, const SymbolLocation &targ
 
     const LanguageRegistry *registry = m_registry;
     QPointer<TabWorkspace> alive(this);
-    const Page &entry = m_pages[editor];
-    const QString owner = entry.file.path().isEmpty()
-                              ? entry.title
-                              : entry.title + QStringLiteral(" — ") + entry.file.path();
-    m_orchestrator->submit(QStringLiteral("external"), QStringLiteral("External lookup"), owner, 0,
+    m_orchestrator->submit(QStringLiteral("external"), QStringLiteral("External lookup"), ownerFor(editor), 0,
                            query.target.path,
                            [alive, query, registry, generation] {
         const SymbolLocation found = findExternal(query, registry);
-        QCoreApplication *app = QCoreApplication::instance();
-        if (found.line == 0 || app == nullptr)
+        if (found.line == 0)
             return;
-        QMetaObject::invokeMethod(app, [alive, found, generation] {
-            if (alive.isNull() || alive->m_externalGeneration->loadAcquire() != generation)
-                return;
-            alive->revealDefinition(found.path, 0, found.line, found.column);
-        }, Qt::QueuedConnection);
+        postToUi(alive, [alive, found, generation] {
+            if (alive->m_externalGeneration->loadAcquire() == generation)
+                alive->revealDefinition(found.path, 0, found.line, found.column);
+        });
     });
 }
 
@@ -480,85 +475,38 @@ void TabWorkspace::setSymbolNavigation(bool enabled)
     m_symbols->setEnabled(enabled);
     if (!enabled || was)
         return;
-    for (auto it = m_pages.cbegin(); it != m_pages.cend(); ++it) {
-        if (auto *editor = qobject_cast<CodeEditor *>(it.key()))
-            editor->refreshSymbols();
-    }
+    for (CodeEditor *editor : editors())
+        editor->refreshSymbols();
 }
 
 void TabWorkspace::revealDefinition(const QString &path, quintptr editorId, int line, int column)
 {
-    const QString here = normalizedPath(fileFor(currentWidget()).path());
-    const auto shown = [this, here](const QString &target) {
-        const QString absolute = normalizedPath(target);
-        if (absolute.isEmpty() || absolute.compare(here, Qt::CaseInsensitive) == 0)
-            return;
-        emit fileRevealed(absolute);
-    };
-    const auto place = [line, column](QWidget *page) {
+    const QString here = fileFor(currentWidget()).path();
+    // Puts the cursor on the definition, and tells the explorer when that
+    // is in another file than the one the click came from.
+    const auto arrive = [this, here, line, column](QWidget *page) {
         if (auto *editor = qobject_cast<CodeEditor *>(page))
             editor->goTo(line, column);
         page->setFocus();
+        const QString target = fileFor(page).path();
+        if (!target.isEmpty() && !samePath(target, here))
+            emit fileRevealed(target);
     };
-    if (editorId != 0) {
-        for (auto it = m_pages.cbegin(); it != m_pages.cend(); ++it) {
-            if (quintptr(it.key()) == editorId) {
-                setCurrentWidget(it.key());
-                place(it.key());
-                shown(it->file.path());
-                return;
-            }
-        }
-    }
-
-    const QString absolute = normalizedPath(path);
-    if (absolute.isEmpty())
+    if (CodeEditor *editor = editorFor(editorId)) {
+        focusPage(editor);
+        arrive(editor);
         return;
-    for (auto it = m_pages.cbegin(); it != m_pages.cend(); ++it) {
-        if (normalizedPath(it->file.path()).compare(absolute, Qt::CaseInsensitive) == 0) {
-            setCurrentWidget(it.key());
-            place(it.key());
-            shown(absolute);
-            return;
-        }
     }
-
-    QPointer<TabWorkspace> alive(this);
-    m_orchestrator->submit(QStringLiteral("open:%1").arg(absolute), QStringLiteral("Open definition"),
-                           QFileInfo(absolute).fileName(), 0, absolute, [alive, absolute, line, column, shown] {
-        DocumentFile file(absolute);
-        const QString text = file.load();
-        const QString title = file.fileName();
-        QCoreApplication *app = QCoreApplication::instance();
-        if (app == nullptr)
-            return;
-        QMetaObject::invokeMethod(app, [alive, file, text, title, absolute, line, column, shown] {
-            if (alive.isNull())
-                return;
-            for (auto it = alive->m_pages.cbegin(); it != alive->m_pages.cend(); ++it) {
-                if (normalizedPath(it->file.path()).compare(absolute, Qt::CaseInsensitive) != 0)
-                    continue;
-                alive->setCurrentWidget(it.key());
-                if (auto *editor = qobject_cast<CodeEditor *>(it.key()))
-                    editor->goTo(line, column);
-                it.key()->setFocus();
-                shown(absolute);
-                return;
-            }
-            CodeEditor *editor = alive->addEditor(file, text, title);
-            editor->goTo(line, column);
-            shown(absolute);
-        }, Qt::QueuedConnection);
-    });
+    const QString absolute = normalizedPath(path);
+    if (!absolute.isEmpty())
+        openThen(absolute, QStringLiteral("Open definition"), arrive);
 }
 
 void TabWorkspace::setIndent(const IndentSettings &indent)
 {
     m_indent = indent;
-    for (auto it = m_pages.cbegin(); it != m_pages.cend(); ++it) {
-        if (auto *editor = qobject_cast<CodeEditor *>(it.key()))
-            applyIndent(editor, it->file.path());
-    }
+    for (CodeEditor *editor : editors())
+        applyIndent(editor, editor->filePath());
 }
 
 void TabWorkspace::applyIndent(CodeEditor *editor, const QString &path)
@@ -576,14 +524,10 @@ void TabWorkspace::watchFile(const QString &path)
 
 void TabWorkspace::unwatchFile(const QString &path)
 {
-    if (path.isEmpty())
+    // Another tab can still be showing the file.
+    if (path.isEmpty() || pageForPath(path) != nullptr)
         return;
-    const QString clean = normalizedPath(path);
-    for (auto it = m_pages.cbegin(); it != m_pages.cend(); ++it) {
-        if (normalizedPath(it->file.path()).compare(clean, Qt::CaseInsensitive) == 0)
-            return;
-    }
-    m_fileWatcher->removePath(clean);
+    m_fileWatcher->removePath(normalizedPath(path));
 }
 
 void TabWorkspace::forgetCommandPage(QWidget *page)
@@ -646,19 +590,11 @@ void TabWorkspace::reloadExternal(const QString &path)
     if (m_reloadPrompt.contains(clean))
         return;
 
-    QWidget *page = nullptr;
-    DocumentFile file;
-    QString title;
-    for (auto it = m_pages.cbegin(); it != m_pages.cend(); ++it) {
-        if (normalizedPath(it->file.path()).compare(clean, Qt::CaseInsensitive) != 0)
-            continue;
-        page = it.key();
-        file = it->file;
-        title = it->title;
-        break;
-    }
+    QWidget *page = pageForPath(clean);
     if (page == nullptr)
         return;
+    const DocumentFile file = m_pages[page].file;
+    const QString title = m_pages[page].title;
 
     const bool hex = qobject_cast<HexView *>(page) != nullptr;
     QPointer<TabWorkspace> alive(this);
@@ -674,23 +610,19 @@ void TabWorkspace::reloadExternal(const QString &path)
             bytes = probe.loadBytes();
         else
             text = probe.load();
-        QCoreApplication *app = QCoreApplication::instance();
-        if (app == nullptr)
-            return;
-        QMetaObject::invokeMethod(app, [alive, alivePage, probe, clean, hex, text, bytes] {
-            if (alive.isNull() || alivePage.isNull())
-                return;
-            alive->applyExternalReload(alivePage, probe, clean, hex, text, bytes);
-        }, Qt::QueuedConnection);
+        postToUi(alive, [alive, alivePage, probe, clean, hex, text, bytes] {
+            if (!alivePage.isNull())
+                alive->applyExternalReload(alivePage, probe, clean, hex, text, bytes);
+        });
     });
 }
 
 void TabWorkspace::applyExternalReload(QWidget *page, const DocumentFile &loaded, const QString &clean, bool hex,
                                        const QString &text, const QByteArray &bytes)
 {
-    if (!m_pages.contains(page))
-        return;
-    if (normalizedPath(m_pages[page].file.path()).compare(clean, Qt::CaseInsensitive) != 0)
+    // The tab may have been closed, or saved under another name, while the
+    // file was read.
+    if (!m_pages.contains(page) || !samePath(m_pages[page].file.path(), clean))
         return;
     m_fileWatcher->addPath(clean);
     if (m_reloadPrompt.contains(clean))
@@ -802,14 +734,19 @@ void TabWorkspace::installTabChrome(QWidget *page)
     updateCloseButtons();
 }
 
-void TabWorkspace::writePage(QWidget *page)
+bool TabWorkspace::writePage(QWidget *page)
 {
     const DocumentFile &file = m_pages[page].file;
-    if (auto *editor = qobject_cast<CodeEditor *>(page))
-        file.save(editor->toPlainText());
+    auto *editor = qobject_cast<CodeEditor *>(page);
+    const bool written = editor != nullptr ? file.save(editor->toPlainText())
+                                           : file.saveBytes(static_cast<HexView *>(page)->data());
+    // A file that was not written stays modified, so closing the tab still
+    // asks and the session snapshot still carries the text.
+    if (written)
+        setPageModified(page, false);
     else
-        file.saveBytes(static_cast<HexView *>(page)->data());
-    setPageModified(page, false);
+        emit saveFailed(file.path());
+    return written;
 }
 
 bool TabWorkspace::saveCurrent()
@@ -819,7 +756,8 @@ bool TabWorkspace::saveCurrent()
         return true;
     if (m_pages[page].file.path().isEmpty())
         return saveCurrentAs(m_saveDirectory);
-    writePage(page);
+    if (!writePage(page))
+        return false;
     const QString saved = QFileInfo(m_pages[page].file.path()).absolutePath();
     m_saveDirectory = saved;
     emit fileSaved(saved);
@@ -847,7 +785,7 @@ bool TabWorkspace::saveCurrentAs(const QString &directory)
     unwatchFile(previous);
     watchFile(path);
     entry.title = entry.file.fileName();
-    writePage(page);
+    const bool written = writePage(page);
     if (auto *editor = qobject_cast<CodeEditor *>(page)) {
         editor->setLanguage(m_registry->definitionForPath(path));
         editor->setFilePath(path);
@@ -856,11 +794,19 @@ bool TabWorkspace::saveCurrentAs(const QString &directory)
 
     setTabToolTip(indexOf(page), path);
     refreshTabTitle(page);
+    emit statusChanged();
+    if (!written)
+        return false;
     const QString saved = QFileInfo(path).absolutePath();
     m_saveDirectory = saved;
     emit fileSaved(saved);
-    emit statusChanged();
     return true;
+}
+
+void TabWorkspace::closeTabKeepingOne(int index)
+{
+    if (closeTab(index) && documentCount() == 0)
+        newDocument();
 }
 
 bool TabWorkspace::closeTab(int index)
@@ -996,12 +942,10 @@ void TabWorkspace::restoreSession(const Session &session)
 
     for (int i = 0; i < session.tabs.size(); ++i) {
         const SessionTab tab = session.tabs.at(i);
-        const QString owner = tab.title.isEmpty() ? tab.path : tab.path.isEmpty()
-                                                                      ? tab.title
-                                                                      : tab.title + QStringLiteral(" — ") + tab.path;
         QPointer<TabWorkspace> alive(this);
-        m_orchestrator->submit(QStringLiteral("session:%1").arg(i), QStringLiteral("Restore"), owner, 0,
-                               tab.path.isEmpty() ? tab.title : tab.path, [alive, batch, i, tab] {
+        m_orchestrator->submit(QStringLiteral("session:%1").arg(i), QStringLiteral("Restore"),
+                               ownerLabel(tab.title, tab.path), 0, tab.path.isEmpty() ? tab.title : tab.path,
+                               [alive, batch, i, tab] {
             DocumentFile file(tab.path);
             QString text;
             QByteArray bytes;
@@ -1015,12 +959,7 @@ void TabWorkspace::restoreSession(const Session &session)
                 const QString disk = file.load();
                 text = tab.modified ? tab.text : disk;
             }
-            QCoreApplication *app = QCoreApplication::instance();
-            if (app == nullptr)
-                return;
-            QMetaObject::invokeMethod(app, [alive, batch, i, file, text, bytes] {
-                if (alive.isNull())
-                    return;
+            postToUi(alive, [alive, batch, i, file, text, bytes] {
                 batch->files[i] = file;
                 batch->texts[i] = text;
                 batch->bytes[i] = bytes;
@@ -1028,7 +967,7 @@ void TabWorkspace::restoreSession(const Session &session)
                     return;
                 alive->applyRestoredSession(batch->tabs, batch->files, batch->texts, batch->bytes,
                                             batch->activeIndex);
-            }, Qt::QueuedConnection);
+            });
         });
     }
 }
@@ -1119,19 +1058,15 @@ void TabWorkspace::setBytesPerRow(int count)
 void TabWorkspace::setWordWrap(bool wrap)
 {
     m_wordWrap = wrap;
-    for (auto it = m_pages.keyBegin(); it != m_pages.keyEnd(); ++it) {
-        if (auto *editor = qobject_cast<CodeEditor *>(*it))
-            editor->setLineWrapMode(wrap ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
-    }
+    for (CodeEditor *editor : editors())
+        editor->setLineWrapMode(wrap ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
 }
 
 void TabWorkspace::setLineNumbersVisible(bool visible)
 {
     m_lineNumbers = visible;
-    for (auto it = m_pages.keyBegin(); it != m_pages.keyEnd(); ++it) {
-        if (auto *editor = qobject_cast<CodeEditor *>(*it))
-            editor->setLineNumbersVisible(visible);
-    }
+    for (CodeEditor *editor : editors())
+        editor->setLineNumbersVisible(visible);
 }
 
 void TabWorkspace::refreshTabTitle(QWidget *page)
@@ -1151,14 +1086,7 @@ void TabWorkspace::refreshTabTitle(QWidget *page)
             QStringLiteral("color: %1; background: transparent;").arg(color.name()));
     }
     if (auto *editor = qobject_cast<CodeEditor *>(page))
-        noteEditorOwner(editor);
-}
-
-void TabWorkspace::noteEditorOwner(CodeEditor *editor)
-{
-    const Page &entry = m_pages[editor];
-    const QString path = entry.file.path();
-    editor->setWorkOwner(path.isEmpty() ? entry.title : entry.title + QStringLiteral(" — ") + path);
+        editor->setWorkOwner(ownerFor(editor));
 }
 
 void TabWorkspace::updateCloseButtons()
@@ -1178,10 +1106,7 @@ void TabWorkspace::showTabMenu(const QPoint &pos)
         return;
     if (isToolPage(widget(index))) {
         QMenu menu(this);
-        menu.addAction(QStringLiteral("Close"), this, [this, index] {
-            if (closeTab(index) && documentCount() == 0)
-                newDocument();
-        });
+        menu.addAction(QStringLiteral("Close"), this, [this, index] { closeTabKeepingOne(index); });
         menu.exec(tabBar()->mapToGlobal(pos));
         return;
     }
@@ -1191,10 +1116,7 @@ void TabWorkspace::showTabMenu(const QPoint &pos)
         setPinned(index, !pinned);
     });
     menu.addSeparator();
-    menu.addAction(QStringLiteral("Close"), this, [this, index] {
-        if (closeTab(index) && documentCount() == 0)
-            newDocument();
-    });
+    menu.addAction(QStringLiteral("Close"), this, [this, index] { closeTabKeepingOne(index); });
     menu.addAction(QStringLiteral("Close Others"), this, [this, index] { closeUnpinned(index, true, false); });
     menu.addAction(QStringLiteral("Close to the Right"), this,
                    [this, index] { closeUnpinned(index, false, true); });

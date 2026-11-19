@@ -40,6 +40,9 @@ public:
     void setTheme(const Theme *theme);
     void setLanguage(const LanguageDefinition *definition);
     void setSymbolIndex(SymbolIndex *index);
+    // An editor with no orchestrator and no symbol index does no background
+    // work: no symbol scan and no change bars. The two sides of the Diff tab
+    // are such editors.
     void setOrchestrator(ProcessOrchestrator *orchestrator) { m_orchestrator = orchestrator; }
     // Tab title and path, shown while this buffer's symbol scan is waiting.
     void setWorkOwner(const QString &owner) { m_workOwner = owner; }
@@ -71,6 +74,10 @@ public:
     // empty list numbers blocks 1, 2, 3.
     void setLineNumberMap(const QList<int> &numbers);
     int documentRevision() const;
+    // The document as a script or an agent receives it: LF line ends.
+    QString bufferText() const;
+    // The selection with real newlines in place of Qt's paragraph separators.
+    QString selectedTextPlain() const;
     // 1-based. Unfolds a region that hides the line, then centers it.
     void goTo(int line, int column);
     // Inserts text without coloring every line before the window can paint.
@@ -128,6 +135,8 @@ protected:
 
 private:
     void rebuildHighlighter();
+    void restartHighlighting();
+    void clearDiagnostics();
     void updateGutterWidth();
     void updateGutterArea(const QRect &rect, int dy);
     void highlightCurrentLine();

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Types.h"
 #include "syntax/SyntaxTypes.h"
 
 #include <QList>

@@ -1,6 +1,6 @@
 #include "app/MainWindow.h"
 #include "app/SingleInstance.h"
-#include "syntax/LanguageRegistry.h"
+#include "io/ProgramPaths.h"
 
 #include <QApplication>
 #include <QDir>

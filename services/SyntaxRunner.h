@@ -36,6 +36,10 @@ public:
     explicit SyntaxRunner(QObject *parent = nullptr);
     ~SyntaxRunner() override;
 
+    // The Processes key of one editor's check, and the family they share.
+    static QString keyFor(quintptr editorId);
+    static QString keyPrefix() { return QStringLiteral("syntax:"); }
+
     void setOrchestrator(ProcessOrchestrator *orchestrator) { m_orchestrator = orchestrator; }
     // Asked on this thread immediately before the process starts. False
     // leaves the check unstarted. Empty allows it.

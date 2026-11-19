@@ -8,9 +8,7 @@
 #include <QThreadPool>
 #include <QTimer>
 
-namespace {
-
-struct Submission
+struct ProcessOrchestrator::Submission
 {
     QString key;
     QString name;
@@ -22,8 +20,6 @@ struct Submission
     QPointer<QObject> deliverTo;
     bool recorded = true;
 };
-
-} // namespace
 
 struct ProcessOrchestrator::Task
 {
@@ -44,10 +40,6 @@ struct ProcessOrchestrator::Task
     bool sleeping = false;
     QDeadlineTimer deadline;
     QTimer *timer = nullptr;
-};
-
-struct ProcessOrchestrator::Submission : ::Submission
-{
 };
 
 ProcessOrchestrator::ProcessOrchestrator(QObject *parent)
@@ -241,11 +233,8 @@ void ProcessOrchestrator::submitOnThread(const Submission &submission)
         return;
     }
 
-    // Hold resubmitted while the previous process is still the current record:
-    // token was incremented above, and the task already existed. `token > 1`
-    // is true for a reused task. A brand-new task also has token >= 1 and
-    // sleeping false. Both call begin(); Hold's begin() invokes work(), and
-    // SyntaxRunner::start replaces a live process.
+    // A Hold resubmitted while its previous process is still running reaches
+    // here too. Its work() runs again, and the runner replaces the process.
     begin(task);
 }
 

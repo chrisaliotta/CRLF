@@ -9,7 +9,6 @@
 
 namespace {
 
-const QString kKey = QStringLiteral("agent");
 constexpr int kProtocolVersion = 1;
 // ACP's error for a session/new that needs authenticate first.
 constexpr int kAuthRequired = -32000;
@@ -23,14 +22,14 @@ QString errorText(const RpcMessage &response)
 
 AgentSession::AgentSession(QObject *parent)
     : QObject(parent)
-    , m_process(new JsonLineProcess(kKey, this))
+    , m_process(new JsonLineProcess(key(), this))
     , m_terminals(new AgentTerminals(this))
 {
     qRegisterMetaType<AgentUpdate>();
     qRegisterMetaType<AgentRequest>();
     qRegisterMetaType<QList<AgentConfigOption>>();
     connect(m_process, &JsonLineProcess::started, this, [this] {
-        m_orchestrator->setActivity(kKey, QStringLiteral("starting"));
+        m_orchestrator->setActivity(key(), QStringLiteral("starting"));
         QJsonObject capabilities{
             {QStringLiteral("fs"),
              QJsonObject{{QStringLiteral("readTextFile"), true}, {QStringLiteral("writeTextFile"), true}}},
@@ -48,7 +47,7 @@ AgentSession::AgentSession(QObject *parent)
     });
     connect(m_process, &JsonLineProcess::received, this, &AgentSession::take);
     connect(m_process, &JsonLineProcess::unreadable, this, [this](const QByteArray &line) {
-        m_orchestrator->appendLog(kKey, QStringLiteral("Not JSON-RPC: %1\n").arg(QString::fromUtf8(line)));
+        m_orchestrator->appendLog(key(), QStringLiteral("Not JSON-RPC: %1\n").arg(QString::fromUtf8(line)));
     });
     connect(m_process, &JsonLineProcess::exited, this, [this] {
         reset();
@@ -93,10 +92,10 @@ void AgentSession::prompt(const AgentPrompt &prompt)
         else
             blocks.append(textBlock(QStringLiteral("Selected in %1:\n```\n%2\n```").arg(path, prompt.selection)));
     }
-    m_orchestrator->setActivity(kKey, QStringLiteral("working"));
+    m_orchestrator->setActivity(key(), QStringLiteral("working"));
     call(QStringLiteral("session/prompt"), {{QStringLiteral("sessionId"), m_sessionId}, {QStringLiteral("prompt"), blocks}},
          [this](const RpcMessage &response) {
-             m_orchestrator->setActivity(kKey, QStringLiteral("ready"));
+             m_orchestrator->setActivity(key(), QStringLiteral("ready"));
              if (!response.error.isEmpty()) {
                  emit failed(errorText(response));
                  emit turnEnded(QStringLiteral("error"));
@@ -268,7 +267,7 @@ void AgentSession::sessionCreated(const RpcMessage &response)
     const QJsonObject result = response.result.toObject();
     m_sessionId = result.value(QLatin1String("sessionId")).toString();
     takeConfigOptions(readConfigOptions(result.value(QLatin1String("configOptions")).toArray()));
-    m_orchestrator->setActivity(kKey, QStringLiteral("ready"));
+    m_orchestrator->setActivity(key(), QStringLiteral("ready"));
     emit ready(m_agentName);
 }
 

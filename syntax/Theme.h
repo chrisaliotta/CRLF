@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Types.h"
+#include "syntax/SyntaxTypes.h"
 
 #include <QColor>
 #include <QHash>

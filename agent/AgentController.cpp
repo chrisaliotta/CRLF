@@ -2,10 +2,11 @@
 
 #include "agent/AgentHost.h"
 #include "agent/AgentPanel.h"
-#include "workspace/OutputPanel.h"
-#include "process/ProcessOrchestrator.h"
-#include "workspace/TabWorkspace.h"
 #include "editor/CodeEditor.h"
+#include "process/ProcessOrchestrator.h"
+#include "process/ProcessRouter.h"
+#include "workspace/OutputPanel.h"
+#include "workspace/TabWorkspace.h"
 
 #include <QFileInfo>
 #include <QFileSystemWatcher>
@@ -40,7 +41,8 @@ QString endNote(const QString &stopReason)
 } // namespace
 
 AgentController::AgentController(AgentSession *session, AgentHost *host, AgentPanel *panel, TabWorkspace *tabs,
-                                 OutputPanel *output, ProcessOrchestrator *orchestrator, QObject *parent)
+                                 OutputPanel *output, ProcessOrchestrator *orchestrator, ProcessRouter *router,
+                                 std::function<CommandVariables()> variables, QObject *parent)
     : QObject(parent)
     , m_session(session)
     , m_host(host)
@@ -49,8 +51,15 @@ AgentController::AgentController(AgentSession *session, AgentHost *host, AgentPa
     , m_output(output)
     , m_orchestrator(orchestrator)
     , m_watcher(new QFileSystemWatcher(this))
+    , m_variables(std::move(variables))
     , m_chosen(QSettings().value(kAgentSetting).toString())
 {
+    // Cancel stops the agent, and the next message starts it again. Reload
+    // starts a new session with an empty transcript.
+    router->add(AgentSession::key(), {[this](const QString &) { stop(); }, [this](const QString &) { restart(); }});
+    router->add(AgentSession::terminalKeyPrefix(),
+                {[this](const QString &key) { killTerminal(ProcessRouter::idOf(key)); }, {}});
+
     connect(m_session, &AgentSession::ready, this, [this](const QString &name) {
         m_ready = true;
         m_panel->setStatus(QStringLiteral("%1 is ready").arg(name));
@@ -116,10 +125,6 @@ AgentController::AgentController(AgentSession *session, AgentHost *host, AgentPa
     });
 }
 
-void AgentController::setVariablesProvider(std::function<CommandVariables()> provider)
-{
-    m_variables = std::move(provider);
-}
 
 void AgentController::setAgents(const QList<AgentSettings> &agents)
 {
@@ -199,7 +204,7 @@ void AgentController::start()
     m_panel->setStatus(QStringLiteral("Starting %1\u2026").arg(m_running.name));
     const AgentLaunch launch{m_running.name, m_running.process.command, m_running.process.workingDirectory,
                              m_variables()};
-    m_orchestrator->submit(QStringLiteral("agent"), m_running.name, launch.workingDirectory, 0, launch.command,
+    m_orchestrator->submit(AgentSession::key(), m_running.name, launch.workingDirectory, 0, launch.command,
                            [session = m_session, launch] { session->start(launch); }, ProcessLane::Hold);
 }
 
@@ -210,8 +215,7 @@ void AgentController::submit(const QString &text, bool attachCurrentFile)
     CodeEditor *editor = m_tabs->currentEditor();
     if (attachCurrentFile && editor != nullptr && !editor->filePath().isEmpty()) {
         prompt.files.append(editor->filePath());
-        QString selection = editor->textCursor().selectedText();
-        selection.replace(QChar(0x2029), QLatin1Char('\n'));
+        const QString selection = editor->selectedTextPlain();
         if (!selection.isEmpty()) {
             prompt.selectionPath = editor->filePath();
             prompt.selection = selection;

@@ -41,6 +41,9 @@ class CompletionSession : public QObject
 public:
     explicit CompletionSession(QObject *parent = nullptr);
 
+    // The Processes key of the session.
+    static QString key() { return QStringLiteral("autocomplete"); }
+
     void setOrchestrator(ProcessOrchestrator *orchestrator);
     void setLaunchAllowed(std::function<bool(const QString &id)> allowed);
 

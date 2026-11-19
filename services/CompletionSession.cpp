@@ -5,15 +5,9 @@
 
 #include <QJsonArray>
 
-namespace {
-
-const QString kKey = QStringLiteral("autocomplete");
-
-} // namespace
-
 CompletionSession::CompletionSession(QObject *parent)
     : QObject(parent)
-    , m_process(new JsonLineProcess(kKey, this))
+    , m_process(new JsonLineProcess(key(), this))
 {
     qRegisterMetaType<CompletionItem>();
     qRegisterMetaType<QList<CompletionItem>>();

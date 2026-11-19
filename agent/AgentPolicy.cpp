@@ -12,19 +12,6 @@ constexpr Qt::CaseSensitivity kPathCase = Qt::CaseSensitive;
 
 } // namespace
 
-AgentAccess accessNamed(const QString &name, AgentAccess fallback)
-{
-    if (name == QLatin1String("allow"))
-        return AgentAccess::Allow;
-    if (name == QLatin1String("ask"))
-        return AgentAccess::Ask;
-    if (name == QLatin1String("review"))
-        return AgentAccess::Review;
-    if (name == QLatin1String("deny"))
-        return AgentAccess::Deny;
-    return fallback;
-}
-
 AgentPolicy::AgentPolicy(const QString &root, const AgentPermissions &permissions)
     : m_root(QDir::cleanPath(QDir::fromNativeSeparators(root)))
     , m_permissions(permissions)

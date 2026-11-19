@@ -1,6 +1,6 @@
 #pragma once
 
-#include "agent/AgentPolicy.h"
+#include "agent/AgentPermissions.h"
 
 #include <QKeySequence>
 #include <QList>

@@ -1,7 +1,7 @@
 #include "explorer/FileIconTheme.h"
 
 #include "io/NamePattern.h"
-#include "syntax/LanguageRegistry.h"
+#include "io/ProgramPaths.h"
 
 #include <QColor>
 #include <QDir>
@@ -106,11 +106,6 @@ QString loadFont(const QString &path)
         return {};
     const QStringList families = QFontDatabase::applicationFontFamilies(id);
     return families.isEmpty() ? QString() : families.first();
-}
-
-bool wildcard(const QString &pattern)
-{
-    return pattern.contains(QLatin1Char('*')) || pattern.contains(QLatin1Char('?'));
 }
 
 bool extensionMatches(const QString &pattern, const QString &fileName)
@@ -434,7 +429,7 @@ FileIconTheme FileIconTheme::compose(const FileIconTheme &base, const QList<Icon
             openId = theme.copyGlyph(&theme, *source, rule.iconOpen, &index);
 
         const QString key = rule.pattern.toLower();
-        if (wildcard(rule.pattern)) {
+        if (isWildcard(rule.pattern)) {
             theme.m_patterns.append({rule.kind, rule.pattern, closedId, openId});
             continue;
         }

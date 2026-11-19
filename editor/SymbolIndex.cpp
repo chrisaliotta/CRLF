@@ -1,15 +1,15 @@
 #include "editor/SymbolIndex.h"
 
-#include "process/ProcessOrchestrator.h"
 #include "editor/ImportAliases.h"
-
 #include "io/DocumentFile.h"
 #include "io/NamePattern.h"
+#include "io/PathCompare.h"
+#include "process/ProcessOrchestrator.h"
+#include "process/UiPost.h"
 #include "syntax/LanguageDefinition.h"
 #include "syntax/LanguageRegistry.h"
 #include "syntax/SymbolScanner.h"
 
-#include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
 #include <QMetaObject>
@@ -101,9 +101,10 @@ ScannedFile scanDiskFile(const QString &path, const LanguageRegistry *registry)
 
 } // namespace
 
-SymbolIndex::SymbolIndex(const LanguageRegistry *registry, QObject *parent)
+SymbolIndex::SymbolIndex(const LanguageRegistry *registry, ProcessOrchestrator *orchestrator, QObject *parent)
     : QObject(parent)
     , m_registry(registry)
+    , m_orchestrator(orchestrator)
 {
 }
 
@@ -117,7 +118,7 @@ void SymbolIndex::setEnabled(bool enabled)
     if (m_enabled == enabled)
         return;
     m_enabled = enabled;
-    if (!enabled && m_orchestrator != nullptr) {
+    if (!enabled) {
         m_orchestrator->cancel(QStringLiteral("symbols:project"));
         const auto ids = m_editors.keys();
         for (quintptr id : ids)
@@ -156,8 +157,7 @@ void SymbolIndex::setProject(const QString &root, const QStringList &hide)
     m_hide = hide;
     const int generation = m_walkGeneration->fetchAndAddOrdered(1) + 1;
     if (normal.isEmpty()) {
-        if (m_orchestrator != nullptr)
-            m_orchestrator->cancel(QStringLiteral("symbols:project"));
+        m_orchestrator->cancel(QStringLiteral("symbols:project"));
         QStringList drop;
         for (auto it = m_slices.cbegin(); it != m_slices.cend(); ++it) {
             if (it.value().editorId == 0)
@@ -176,27 +176,14 @@ void SymbolIndex::setProject(const QString &root, const QStringList &hide)
                            [alive, normal, hide, registry, generation, latest = m_walkGeneration] {
         const auto cancelled = [latest, generation] { return latest->loadAcquire() != generation; };
         const QList<ScannedFile> scanned = collectProject(normal, hide, registry, cancelled);
-        QCoreApplication *app = QCoreApplication::instance();
-        if (app == nullptr || cancelled())
+        if (cancelled())
             return;
-        QMetaObject::invokeMethod(app, [alive, scanned, generation] {
-            if (alive.isNull())
-                return;
-            QList<DiskFile> files;
-            for (const ScannedFile &file : scanned) {
-                DiskFile disk;
-                disk.path = file.path;
-                disk.ignoreCase = file.ignoreCase;
-                for (const SymbolHit &hit : file.scan.hits)
-                    disk.hits.append({hit.name, hit.line, hit.column, hit.local});
-                disk.modules = file.scan.modules;
-                disk.defaultName = file.scan.defaultName;
-                disk.defaultLine = file.scan.defaultLine;
-                disk.defaultColumn = file.scan.defaultColumn;
-                files.append(disk);
-            }
+        postToUi(alive, [alive, scanned, generation] {
+            QList<Slice> files;
+            for (const ScannedFile &file : scanned)
+                files.append(sliceFrom(file.path, 0, file.ignoreCase, file.scan));
             alive->applyDisk(generation, files);
-        }, Qt::QueuedConnection);
+        });
     });
 }
 
@@ -220,33 +207,21 @@ void SymbolIndex::updateBuffer(quintptr editorId, const QString &path, const QSt
     m_orchestrator->runOnPool(QStringLiteral("symbols:%1").arg(editorId),
                               [alive, editorId, key, normal, text, language, ignoreCase, generation] {
         const SymbolScan scan = language == nullptr ? SymbolScan() : scanSource(text, language, true);
-        QCoreApplication *app = QCoreApplication::instance();
-        if (app == nullptr)
-            return;
-        QMetaObject::invokeMethod(app, [alive, editorId, key, normal, scan, ignoreCase, generation] {
-            if (alive.isNull() || !alive->m_enabled || alive->m_bufferGeneration.value(editorId) != generation)
+        postToUi(alive, [alive, editorId, key, normal, scan, ignoreCase, generation] {
+            if (!alive->m_enabled || alive->m_bufferGeneration.value(editorId) != generation)
                 return;
             if (alive->m_editors.value(editorId) != key)
                 return;
-            Slice slice;
-            slice.path = normal;
-            slice.editorId = editorId;
-            slice.ignoreCase = ignoreCase;
-            QList<Hit> hits;
-            for (const SymbolHit &hit : scan.hits)
-                hits.append({hit.name, hit.line, hit.column, hit.local});
-            fillSlice(slice, hits, scan.modules, scan.defaultName, scan.defaultLine, scan.defaultColumn);
-            alive->m_slices.insert(key, slice);
+            alive->m_slices.insert(key, sliceFrom(normal, editorId, ignoreCase, scan));
             alive->rebuild();
             emit alive->updated();
-        }, Qt::QueuedConnection);
+        });
     });
 }
 
 void SymbolIndex::removeBuffer(quintptr editorId)
 {
-    if (m_orchestrator != nullptr)
-        m_orchestrator->cancel(QStringLiteral("symbols:%1").arg(editorId));
+    m_orchestrator->cancel(QStringLiteral("symbols:%1").arg(editorId));
     const QString key = m_editors.take(editorId);
     m_bufferGeneration.remove(editorId);
     if (!key.isEmpty())
@@ -358,13 +333,7 @@ bool SymbolIndex::bufferOwns(const QString &path) const
 
 bool SymbolIndex::insideProject(const QString &path) const
 {
-    if (m_root.isEmpty() || path.isEmpty())
-        return false;
-    if (path.compare(m_root, Qt::CaseInsensitive) == 0)
-        return true;
-    const QString slash = m_root + QLatin1Char('/');
-    const QString back = m_root + QLatin1Char('\\');
-    return path.startsWith(slash, Qt::CaseInsensitive) || path.startsWith(back, Qt::CaseInsensitive);
+    return !m_root.isEmpty() && pathInside(path, m_root);
 }
 
 void SymbolIndex::releaseKey(const QString &key)
@@ -390,11 +359,8 @@ void SymbolIndex::scheduleDiskFile(const QString &path)
     m_orchestrator->submit(QStringLiteral("symbols:file:%1").arg(path), QStringLiteral("Read symbols"), path, 0,
                            name, [alive, path, registry, generation] {
         const ScannedFile scanned = scanDiskFile(path, registry);
-        QCoreApplication *app = QCoreApplication::instance();
-        if (app == nullptr)
-            return;
-        QMetaObject::invokeMethod(app, [alive, scanned, generation] {
-            if (alive.isNull() || alive->m_fileGeneration.value(scanned.path) != generation)
+        postToUi(alive, [alive, scanned, generation] {
+            if (alive->m_fileGeneration.value(scanned.path) != generation)
                 return;
             if (alive->bufferOwns(scanned.path))
                 return;
@@ -407,18 +373,10 @@ void SymbolIndex::scheduleDiskFile(const QString &path)
                 }
                 return;
             }
-            Slice slice;
-            slice.path = scanned.path;
-            slice.ignoreCase = scanned.ignoreCase;
-            QList<Hit> hits;
-            for (const SymbolHit &hit : scanned.scan.hits)
-                hits.append({hit.name, hit.line, hit.column, hit.local});
-            fillSlice(slice, hits, scanned.scan.modules, scanned.scan.defaultName, scanned.scan.defaultLine,
-                      scanned.scan.defaultColumn);
-            alive->m_slices.insert(scanned.path, slice);
+            alive->m_slices.insert(scanned.path, sliceFrom(scanned.path, 0, scanned.ignoreCase, scanned.scan));
             alive->rebuild();
             emit alive->updated();
-        }, Qt::QueuedConnection);
+        });
     });
 }
 
@@ -517,14 +475,20 @@ bool SymbolIndex::namesEqual(const QString &left, const QString &right, bool ign
     return ignoreCase ? left.compare(right, Qt::CaseInsensitive) == 0 : left == right;
 }
 
-void SymbolIndex::fillSlice(Slice &slice, const QList<Hit> &hits, const QList<ModuleBinding> &modules,
-                            const QString &defaultName, int defaultLine, int defaultColumn)
+SymbolIndex::Slice SymbolIndex::sliceFrom(const QString &path, quintptr editorId, bool ignoreCase,
+                                          const SymbolScan &scan)
 {
-    slice.hits = hits;
-    slice.modules = modules;
-    slice.defaultName = defaultName;
-    slice.defaultLine = defaultLine;
-    slice.defaultColumn = defaultColumn;
+    Slice slice;
+    slice.path = path;
+    slice.editorId = editorId;
+    slice.ignoreCase = ignoreCase;
+    for (const SymbolHit &hit : scan.hits)
+        slice.hits.append({hit.name, hit.line, hit.column, hit.local});
+    slice.modules = scan.modules;
+    slice.defaultName = scan.defaultName;
+    slice.defaultLine = scan.defaultLine;
+    slice.defaultColumn = scan.defaultColumn;
+    return slice;
 }
 
 SymbolLocation SymbolIndex::hitLocation(const Slice &slice, const QString &name, int skipLine,
@@ -701,7 +665,7 @@ void SymbolIndex::rebuild()
     }
 }
 
-void SymbolIndex::applyDisk(int generation, const QList<DiskFile> &files)
+void SymbolIndex::applyDisk(int generation, const QList<Slice> &files)
 {
     if (generation != m_walkGeneration->loadAcquire())
         return;
@@ -712,16 +676,11 @@ void SymbolIndex::applyDisk(int generation, const QList<DiskFile> &files)
     }
     for (const QString &key : drop)
         m_slices.remove(key);
-    for (const DiskFile &file : files) {
-        if (bufferOwns(file.path))
-            continue;
-        if (file.hits.isEmpty() && file.modules.isEmpty() && file.defaultLine == 0)
-            continue;
-        Slice slice;
-        slice.path = file.path;
-        slice.ignoreCase = file.ignoreCase;
-        fillSlice(slice, file.hits, file.modules, file.defaultName, file.defaultLine, file.defaultColumn);
-        m_slices.insert(file.path, slice);
+    // The walk kept only files that define something. An open buffer is
+    // newer than its file, so it keeps its own slice.
+    for (const Slice &file : files) {
+        if (!bufferOwns(file.path))
+            m_slices.insert(file.path, file);
     }
     rebuild();
     emit updated();

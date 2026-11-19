@@ -16,7 +16,6 @@
 
 namespace {
 
-const QString kWsl = QStringLiteral("C:/Windows/System32/wsl.exe");
 const QString kPowerShell = QStringLiteral("C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe");
 
 constexpr int kMarginX = 6;
@@ -187,7 +186,7 @@ TerminalPanel::Launch TerminalPanel::launchFor(const QString &directory) const
 {
     const WslPath::LinuxPath linux = WslPath::toLinux(directory);
     if (linux.valid()) {
-        return {kWsl,
+        return {WslPath::executable(),
                 {QStringLiteral("-d"), linux.distro, QStringLiteral("--cd"), linux.path},
                 QString(),
                 linux.distro};

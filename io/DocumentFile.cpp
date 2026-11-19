@@ -18,9 +18,9 @@ QString DocumentFile::load()
     return decode(loadBytes());
 }
 
-void DocumentFile::save(const QString &text) const
+bool DocumentFile::save(const QString &text) const
 {
-    saveBytes(encode(text));
+    return saveBytes(encode(text));
 }
 
 QByteArray DocumentFile::loadBytes() const
@@ -30,11 +30,11 @@ QByteArray DocumentFile::loadBytes() const
     return file.readAll();
 }
 
-void DocumentFile::saveBytes(const QByteArray &bytes) const
+bool DocumentFile::saveBytes(const QByteArray &bytes) const
 {
     QFile file(m_path);
-    (void)file.open(QIODevice::WriteOnly | QIODevice::Truncate);
-    file.write(bytes);
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(bytes) == bytes.size()
+           && file.flush();
 }
 
 QString DocumentFile::decode(const QByteArray &bytes)

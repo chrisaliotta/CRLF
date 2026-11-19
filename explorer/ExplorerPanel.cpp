@@ -3,6 +3,7 @@
 #include "explorer/ExplorerModel.h"
 #include "io/FileOperations.h"
 #include "io/NamePattern.h"
+#include "io/PathCompare.h"
 #include "io/WslPath.h"
 
 #include <QCoreApplication>
@@ -40,6 +41,8 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 namespace {
 
 constexpr int kPollIntervalMs = 3000;
@@ -48,11 +51,6 @@ QString directoryName(const QString &path)
 {
     const QString name = QDir(path).dirName();
     return name.isEmpty() ? QDir::toNativeSeparators(path) : name;
-}
-
-bool samePath(const QString &left, const QString &right)
-{
-    return QDir::cleanPath(left).compare(QDir::cleanPath(right), Qt::CaseInsensitive) == 0;
 }
 
 // The parent of a drive root or a distro share is the path itself, so the
@@ -544,7 +542,7 @@ void ExplorerPanel::reveal(const QString &path)
     const QString root = QDir::cleanPath(m_rootPath);
     if (clean.isEmpty() || root.isEmpty())
         return;
-    if (!samePath(clean, root) && !clean.startsWith(root + QLatin1Char('/'), Qt::CaseInsensitive))
+    if (!pathInside(clean, root))
         return;
     m_revealPath = clean;
     continueReveal();
@@ -731,8 +729,7 @@ void ExplorerPanel::paste(const QString &directory)
 {
     const QString source = m_clipboardPath;
     const QString target = QDir::cleanPath(directory);
-    if (target.compare(source, Qt::CaseInsensitive) == 0
-        || target.startsWith(source + QLatin1Char('/'), Qt::CaseInsensitive)) {
+    if (pathInside(target, source)) {
         warn(QStringLiteral("A folder cannot be pasted into itself."));
         return;
     }
@@ -776,9 +773,7 @@ void ExplorerPanel::createVirtualFolder(const QString &directory)
     const QString base = m_model->projectDirectory().isEmpty() ? m_rootPath : m_model->projectDirectory();
     const QString cleanBase = QDir::cleanPath(base);
     const QString cleanDirectory = QDir::cleanPath(directory);
-    const bool inside = samePath(cleanDirectory, cleanBase)
-                        || cleanDirectory.startsWith(cleanBase + QLatin1Char('/'), Qt::CaseInsensitive);
-    if (!inside) {
+    if (!pathInside(cleanDirectory, cleanBase)) {
         warn(QStringLiteral("Virtual folders belong to the folder that holds the .crlf files."));
         return;
     }
@@ -831,21 +826,16 @@ void ExplorerPanel::addToVirtualFolder(const QString &filePath, int groupIndex)
         return;
     const QString name = QFileInfo(filePath).fileName();
     FileGroup &group = groups[groupIndex];
-    for (const QString &pattern : group.files) {
-        const bool exact = !pattern.contains(QLatin1Char('*')) && !pattern.contains(QLatin1Char('?'));
-        if (exact && pattern.compare(name, Qt::CaseInsensitive) == 0)
-            return;
-    }
+    // An exact entry for this file. A wildcard that happens to match it is
+    // a rule about other files too, and is left alone.
+    const auto namesFile = [&name](const QString &pattern) {
+        return !isWildcard(pattern) && pattern.compare(name, Qt::CaseInsensitive) == 0;
+    };
+    if (std::any_of(group.files.cbegin(), group.files.cend(), namesFile))
+        return;
     for (int i = 0; i < groups.size(); ++i) {
-        if (i == groupIndex)
-            continue;
-        QStringList &patterns = groups[i].files;
-        for (int n = patterns.size() - 1; n >= 0; --n) {
-            const QString &pattern = patterns.at(n);
-            const bool exact = !pattern.contains(QLatin1Char('*')) && !pattern.contains(QLatin1Char('?'));
-            if (exact && pattern.compare(name, Qt::CaseInsensitive) == 0)
-                patterns.removeAt(n);
-        }
+        if (i != groupIndex)
+            groups[i].files.removeIf(namesFile);
     }
     group.files.append(name);
     commitGroups(groups);
@@ -863,8 +853,7 @@ void ExplorerPanel::setGroupRecursive(int groupIndex, bool recursive)
 void ExplorerPanel::confirmAndMove(const QString &source, const QString &directory)
 {
     const QString target = QDir::cleanPath(directory);
-    if (target.compare(source, Qt::CaseInsensitive) == 0
-        || target.startsWith(source + QLatin1Char('/'), Qt::CaseInsensitive)) {
+    if (pathInside(target, source)) {
         warn(QStringLiteral("A folder cannot be moved into itself."));
         return;
     }

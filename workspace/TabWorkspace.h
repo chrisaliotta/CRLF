@@ -1,20 +1,22 @@
 #pragma once
 
-#include "Types.h"
-#include "workspace/DiffView.h"
-#include "workspace/ProcessesPanel.h"
 #include "editor/CompletionItem.h"
 #include "editor/SymbolLocation.h"
 #include "io/DocumentFile.h"
+#include "io/SessionStore.h"
 #include "project/ProjectCommands.h"
+#include "workspace/DiffView.h"
+#include "workspace/ProcessesPanel.h"
 
+#include <QAtomicInt>
 #include <QColor>
 #include <QDateTime>
-#include <QAtomicInt>
 #include <QHash>
 #include <QSet>
 #include <QSharedPointer>
 #include <QTabWidget>
+
+#include <functional>
 
 class ProcessOrchestrator;
 class QFileSystemWatcher;
@@ -38,7 +40,8 @@ class TabWorkspace : public QTabWidget
     Q_OBJECT
 
 public:
-    TabWorkspace(const LanguageRegistry *registry, const Theme *theme, QWidget *parent = nullptr);
+    TabWorkspace(const LanguageRegistry *registry, const Theme *theme, ProcessOrchestrator *orchestrator,
+                 QWidget *parent = nullptr);
     // Stops an external lookup that is still running, so exit does not wait for it.
     ~TabWorkspace() override;
 
@@ -47,6 +50,9 @@ public:
     HexView *currentHexView() const;
     const DocumentFile &fileFor(QWidget *page) const;
     QString titleFor(QWidget *page) const;
+    // The tab's title and path, as the Processes page names the owner of
+    // work done for it.
+    QString ownerFor(QWidget *page) const;
 
     void newDocument();
     // Focuses the existing tab when the file is already open.
@@ -59,6 +65,8 @@ public:
     bool saveCurrentAs(const QString &directory);
     // Returns false when the user cancels the unsaved-changes prompt.
     bool closeTab(int index);
+    // Closes the tab and, when it was the last document, opens an untitled one.
+    void closeTabKeepingOne(int index);
 
     // Swaps the current tab between the text editor and the hex editor.
     // Clean files reopen from their exact bytes; edited or untitled buffers
@@ -96,7 +104,6 @@ public:
     // `false` stops scheduling checks and clears spans in open editors.
     void setSyntaxEnabled(bool enabled);
     void setCompletionEnabled(bool enabled);
-    void setOrchestrator(ProcessOrchestrator *orchestrator);
     // Focuses the Processes tab, creating it when it is closed. Only one exists.
     void showProcesses();
     void closeProcesses();
@@ -113,8 +120,9 @@ public:
     // The text editor open on `path`, or null.
     CodeEditor *editorForPath(const QString &path) const;
     QList<CodeEditor *> editors() const;
-    // Replaces the editor's text as one undo step and saves the file.
-    void writeEditor(CodeEditor *editor, const QString &text);
+    // Replaces the editor's text as one undo step and saves the file. False
+    // when the file could not be written; the text is replaced either way.
+    bool writeEditor(CodeEditor *editor, const QString &text);
     // Focuses the open document and moves its cursor. A path that is not open
     // is left alone; check rows belong to documents that are still open.
     void goToDiagnostic(const QString &path, quintptr editorId, int line, int column);
@@ -135,6 +143,8 @@ signals:
     void sessionRestored();
     // A document was written; the argument is the folder it was written in.
     void fileSaved(const QString &directory);
+    // The file could not be written. The tab stays modified.
+    void saveFailed(const QString &path);
     // A definition was opened in a file other than the one that was current.
     void fileRevealed(const QString &path);
     void syntaxRequested(CodeEditor *editor);
@@ -160,9 +170,14 @@ private:
     };
 
     void insertToolPage(QWidget *page, const QString &title);
+    // The document open on `path`, or null.
+    QWidget *pageForPath(const QString &path) const;
+    void focusPage(QWidget *page);
+    // Focuses the tab already open on `absolute`, or reads the file on the
+    // pool and opens one. `then` runs once that page is in front.
+    void openThen(const QString &absolute, const QString &task, std::function<void(QWidget *page)> then);
     CodeEditor *createEditor(const DocumentFile &file, const QString &text, const QString &title,
                              const LanguageDefinition *language = nullptr);
-    void noteEditorOwner(CodeEditor *editor);
     void applyExternalReload(QWidget *page, const DocumentFile &loaded, const QString &clean, bool hex,
                              const QString &text, const QByteArray &bytes);
     void applyRestoredSession(const QList<SessionTab> &tabs, const QList<DocumentFile> &files,
@@ -179,7 +194,8 @@ private:
     void reloadExternal(const QString &path);
     CodeEditor *addEditor(const DocumentFile &file, const QString &text, const QString &title,
                           const LanguageDefinition *language = nullptr);
-    void writePage(QWidget *page);
+    // False when the file could not be written.
+    bool writePage(QWidget *page);
     // Replaces the style-drawn close button so the spacing around it can be
     // controlled; Qt ignores stylesheet margins on QTabBar::close-button.
     void installTabChrome(QWidget *page);
@@ -197,7 +213,7 @@ private:
 
     const LanguageRegistry *m_registry;
     SymbolIndex *m_symbols = nullptr;
-    ProcessOrchestrator *m_orchestrator = nullptr;
+    ProcessOrchestrator *m_orchestrator;
     ProcessesPanel *m_processes = nullptr;
     DiffView *m_diff = nullptr;
     bool m_adjustingTabs = false;

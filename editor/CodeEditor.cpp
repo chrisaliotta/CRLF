@@ -1,6 +1,7 @@
 #include "editor/CodeEditor.h"
 
 #include "process/ProcessOrchestrator.h"
+#include "process/UiPost.h"
 #include "syntax/BlockData.h"
 #include "editor/CompletionPopup.h"
 #include "editor/FoldController.h"
@@ -247,11 +248,7 @@ CodeEditor::CodeEditor(const LanguageRegistry *registry, QWidget *parent)
         m_linkActive = false;
         m_linkWord.clear();
         viewport()->setCursor(Qt::IBeamCursor);
-        if (!m_diagnostics.isEmpty()) {
-            m_diagnostics.clear();
-            m_diagnosticLines.clear();
-            m_diagnosticTip.clear();
-        }
+        clearDiagnostics();
         scheduleOverlayRefresh();
         scheduleSymbolScan();
         if (m_syntaxEnabled)
@@ -295,8 +292,7 @@ void CodeEditor::setTheme(const Theme *theme)
         rebuildHighlighter();
     highlightCurrentLine();
     m_gutter->update();
-    if (m_completionPopup != nullptr)
-        m_completionPopup->setHighlighting(m_registry, m_theme, m_definition);
+    m_completionPopup->setHighlighting(m_registry, m_theme, m_definition);
 }
 
 void CodeEditor::setLanguage(const LanguageDefinition *definition)
@@ -304,8 +300,7 @@ void CodeEditor::setLanguage(const LanguageDefinition *definition)
     m_definition = definition;
     rebuildHighlighter();
     scheduleSymbolScan();
-    if (m_completionPopup != nullptr)
-        m_completionPopup->setHighlighting(m_registry, m_theme, m_definition);
+    m_completionPopup->setHighlighting(m_registry, m_theme, m_definition);
 }
 
 void CodeEditor::setSymbolIndex(SymbolIndex *index)
@@ -342,10 +337,15 @@ void CodeEditor::setSyntaxEnabled(bool enabled)
     m_syntaxTimer->stop();
     if (m_diagnostics.isEmpty())
         return;
+    clearDiagnostics();
+    scheduleOverlayRefresh();
+}
+
+void CodeEditor::clearDiagnostics()
+{
     m_diagnostics.clear();
     m_diagnosticLines.clear();
     m_diagnosticTip.clear();
-    scheduleOverlayRefresh();
 }
 
 void CodeEditor::setCompletionEnabled(bool enabled)
@@ -388,14 +388,12 @@ void CodeEditor::showCompletions(const QList<CompletionItem> &items, bool incomp
 
 void CodeEditor::showResolved(const QString &data, const QString &detail, const QString &documentation)
 {
-    if (m_completionPopup != nullptr)
-        m_completionPopup->fillResolved(data, detail, documentation);
+    m_completionPopup->fillResolved(data, detail, documentation);
 }
 
 void CodeEditor::hideCompletions()
 {
-    if (m_completionPopup != nullptr)
-        m_completionPopup->hide();
+    m_completionPopup->hide();
 }
 
 void CodeEditor::placeCompletionPopup()
@@ -520,7 +518,7 @@ void CodeEditor::placeSignature()
     m_signature->setParent(viewport());
     const QRect caret = cursorRect();
     int y = qMax(0, caret.top() - m_signature->height() - 4);
-    if (m_completionPopup != nullptr && m_completionPopup->isVisible())
+    if (m_completionPopup->isVisible())
         y = qMax(0, m_completionPopup->y() - m_signature->height() - 4);
     m_signature->move(caret.left(), y);
 }
@@ -704,11 +702,10 @@ void CodeEditor::scheduleChangeScan()
             QPointer<CodeEditor> alive(this);
             m_orchestrator->runOnPool(key, [alive, base, text, revision] {
                 const QList<ChangeMark> marks = bufferMarks(diffLines(splitLines(base), splitLines(text)));
-                QMetaObject::invokeMethod(QCoreApplication::instance(), [alive, marks, revision] {
-                    if (alive.isNull() || !alive->m_hasDiffBase || alive->documentRevision() != revision)
-                        return;
-                    alive->setChangeMarks(marks, false);
-                }, Qt::QueuedConnection);
+                postToUi(alive, [alive, marks, revision] {
+                    if (alive->m_hasDiffBase && alive->documentRevision() == revision)
+                        alive->setChangeMarks(marks, false);
+                });
             });
         },
         ProcessLane::Deliver, this);
@@ -717,6 +714,21 @@ void CodeEditor::scheduleChangeScan()
 int CodeEditor::documentRevision() const
 {
     return document()->revision();
+}
+
+QString CodeEditor::bufferText() const
+{
+    QString text = toPlainText();
+    text.remove(QLatin1Char('\r'));
+    return text;
+}
+
+QString CodeEditor::selectedTextPlain() const
+{
+    QString text = textCursor().selectedText();
+    text.replace(QChar(0x2029), QLatin1Char('\n'));
+    text.replace(QChar(0x2028), QLatin1Char('\n'));
+    return text;
 }
 
 void CodeEditor::refreshSymbols()
@@ -753,12 +765,19 @@ void CodeEditor::rebuildHighlighter()
     if (m_definition == nullptr || m_theme == nullptr)
         return;
     m_highlighter = new Highlighter(document(), m_definition, m_registry, m_theme);
-    if (blockCount() > 200)
+    restartHighlighting();
+}
+
+// A short document is colored at once. A long one is colored a slice per
+// event-loop pass, so the window paints before the whole file is lexed.
+void CodeEditor::restartHighlighting()
+{
+    if (blockCount() > 200) {
         m_highlighter->highlightGradually();
-    else {
-        m_highlighter->setAutomatic(true);
-        m_highlighter->rehighlight();
+        return;
     }
+    m_highlighter->setAutomatic(true);
+    m_highlighter->rehighlight();
 }
 
 void CodeEditor::replaceText(const QString &text)
@@ -767,14 +786,8 @@ void CodeEditor::replaceText(const QString &text)
         m_highlighter->setAutomatic(false);
     setPlainText(text);
     document()->setModified(false);
-    if (m_highlighter == nullptr)
-        return;
-    if (blockCount() > 200)
-        m_highlighter->highlightGradually();
-    else {
-        m_highlighter->setAutomatic(true);
-        m_highlighter->rehighlight();
-    }
+    if (m_highlighter)
+        restartHighlighting();
 }
 
 void CodeEditor::applyCommandOutput(const QString &text)
@@ -794,14 +807,8 @@ void CodeEditor::applyCommandOutput(const QString &text)
     cursor.setPosition(qMin(position, end));
     setTextCursor(cursor);
     verticalScrollBar()->setValue(scroll);
-    if (m_highlighter) {
-        if (blockCount() > 200)
-            m_highlighter->highlightGradually();
-        else {
-            m_highlighter->setAutomatic(true);
-            m_highlighter->rehighlight();
-        }
-    }
+    if (m_highlighter)
+        restartHighlighting();
     // A full-document replace, and the highlight pass after it, can leave
     // the modified flag clear. The text did change, so the tab must show that.
     if (!document()->isModified())
@@ -961,7 +968,7 @@ void CodeEditor::keyPressEvent(QKeyEvent *event)
         cycleSignature(event->key() == Qt::Key_Up ? -1 : 1);
         return;
     }
-    const bool listOpen = m_completionPopup != nullptr && m_completionPopup->isVisible();
+    const bool listOpen = m_completionPopup->isVisible();
     if (listOpen) {
         if (event->key() == Qt::Key_Escape) {
             hideCompletions();

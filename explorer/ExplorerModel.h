@@ -124,17 +124,24 @@ private:
     void deleteNode(Node *node);
     Node *nodeAt(const QModelIndex &index) const;
     QModelIndex indexOf(const Node *node) const;
+    // The row for a path under the root, or null.
     Node *find(const QString &path) const;
-    Node *findFrom(Node *node, const QString &clean) const;
+    // The entry called `name` in a directory, including a file shown inside
+    // one of its virtual folders.
+    Node *childNamed(const Node *directory, const QString &name) const;
     void discardNode(Node *node);
     void notifyDecoration(Node *node);
     void reapplyGroups(Node *node);
     void regroupDirectory(Node *directory);
     void moveNode(Node *node, Node *destination);
     bool groupAppliesTo(const FileGroup &group, const QString &directory) const;
+    // The groups that apply in `directory`, as indexes into m_groups.
+    QList<int> activeGroups(const QString &directory) const;
     bool shouldShowGroup(const FileGroup &group, bool hasFiles) const;
     int groupFor(const QString &directory, const QString &fileName) const;
     Node *ensureGroup(Node *directory, int groupIndex);
+    // A virtual folder row for `directory`, not yet in the tree.
+    Node *newGroupNode(const Node *directory, int groupIndex) const;
     void regroupFile(const QString &path);
     int fileRow(Node *parent, const QString &name) const;
 

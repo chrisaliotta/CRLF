@@ -14,6 +14,7 @@ class AgentHost;
 class AgentPanel;
 class OutputPanel;
 class ProcessOrchestrator;
+class ProcessRouter;
 class QFileSystemWatcher;
 class TabWorkspace;
 
@@ -25,11 +26,12 @@ class AgentController : public QObject
     Q_OBJECT
 
 public:
+    // `variables` gives the ${...} values a starting agent's command is
+    // filled with.
     AgentController(AgentSession *session, AgentHost *host, AgentPanel *panel, TabWorkspace *tabs,
-                    OutputPanel *output, ProcessOrchestrator *orchestrator, QObject *parent = nullptr);
+                    OutputPanel *output, ProcessOrchestrator *orchestrator, ProcessRouter *router,
+                    std::function<CommandVariables()> variables, QObject *parent = nullptr);
 
-    // The ${...} values a starting agent's command is filled with.
-    void setVariablesProvider(std::function<CommandVariables()> provider);
     // The project's `agents`. A running agent whose entry changed or disappeared
     // is stopped; the next prompt starts it again.
     void setAgents(const QList<AgentSettings> &agents);
@@ -38,10 +40,10 @@ public:
     // A new session, with an empty transcript.
     void restart();
     void stop();
-    // From the Processes page.
-    void killTerminal(const QString &terminalId);
 
 private:
+    // From the Processes page.
+    void killTerminal(const QString &terminalId);
     const AgentSettings *current() const;
     void start();
     void send(const AgentPrompt &prompt);

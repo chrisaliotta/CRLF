@@ -61,6 +61,10 @@ class AgentSession : public QObject
 public:
     explicit AgentSession(QObject *parent = nullptr);
 
+    // The Processes key of the agent, and the family its commands share.
+    static QString key() { return QStringLiteral("agent"); }
+    static QString terminalKeyPrefix() { return QStringLiteral("agent-terminal:"); }
+
     void setOrchestrator(ProcessOrchestrator *orchestrator);
     void setLaunchAllowed(std::function<bool(const QString &id)> allowed);
     // Replaces a running agent.

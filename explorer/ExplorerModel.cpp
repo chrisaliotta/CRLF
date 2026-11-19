@@ -2,10 +2,11 @@
 
 #include "explorer/FileIconTheme.h"
 #include "explorer/FolderWatch.h"
-#include "process/ProcessOrchestrator.h"
 #include "io/NamePattern.h"
+#include "io/PathCompare.h"
+#include "process/ProcessOrchestrator.h"
+#include "process/UiPost.h"
 
-#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -20,11 +21,6 @@
 namespace {
 
 constexpr int kChangeDelayMs = 200;
-
-bool samePath(const QString &left, const QString &right)
-{
-    return QDir::cleanPath(left).compare(QDir::cleanPath(right), Qt::CaseInsensitive) == 0;
-}
 
 } // namespace
 
@@ -133,12 +129,6 @@ void ExplorerModel::regroupDirectory(Node *directory)
         }
     }
 
-    QList<int> active;
-    for (int group = 0; group < m_groups.size(); ++group) {
-        if (groupAppliesTo(m_groups.at(group), directory->path))
-            active.append(group);
-    }
-
     QList<QList<Node *>> buckets(m_groups.size());
     QList<Node *> loose;
     for (Node *file : files) {
@@ -150,7 +140,7 @@ void ExplorerModel::regroupDirectory(Node *directory)
     }
 
     QList<Node *> kept;
-    for (int group : active) {
+    for (int group : activeGroups(directory->path)) {
         const bool hasFiles = !buckets.at(group).isEmpty();
         if (!shouldShowGroup(m_groups.at(group), hasFiles))
             continue;
@@ -213,15 +203,19 @@ bool ExplorerModel::groupAppliesTo(const FileGroup &group, const QString &direct
 {
     if (m_projectDirectory.isEmpty())
         return false;
-    const QString root = group.path.isEmpty()
-                             ? m_projectDirectory
-                             : QDir::cleanPath(QDir(m_projectDirectory).filePath(group.path));
-    const QString clean = QDir::cleanPath(directory);
-    if (samePath(clean, root))
-        return true;
-    if (!group.recursive)
-        return false;
-    return clean.startsWith(root + QLatin1Char('/'), Qt::CaseInsensitive);
+    const QString root =
+        group.path.isEmpty() ? m_projectDirectory : QDir(m_projectDirectory).filePath(group.path);
+    return group.recursive ? pathInside(directory, root) : samePath(directory, root);
+}
+
+QList<int> ExplorerModel::activeGroups(const QString &directory) const
+{
+    QList<int> active;
+    for (int group = 0; group < m_groups.size(); ++group) {
+        if (groupAppliesTo(m_groups.at(group), directory))
+            active.append(group);
+    }
+    return active;
 }
 
 void ExplorerModel::notifyDecoration(Node *node)
@@ -294,21 +288,25 @@ bool ExplorerModel::isListed(const QModelIndex &index) const
 
 bool ExplorerModel::containsName(const QModelIndex &directory, const QString &name) const
 {
-    const Node *node = nodeAt(directory);
-    if (node == nullptr)
-        return false;
-    for (const Node *child : node->children) {
+    return childNamed(nodeAt(directory), name) != nullptr;
+}
+
+ExplorerModel::Node *ExplorerModel::childNamed(const Node *directory, const QString &name) const
+{
+    for (Node *child : directory->children) {
+        if (child->placeholder)
+            continue;
         if (child->virtualFolder) {
-            for (const Node *nested : child->children) {
-                if (nested->name.compare(name, Qt::CaseInsensitive) == 0)
-                    return true;
+            for (Node *file : child->children) {
+                if (file->name.compare(name, Qt::CaseInsensitive) == 0)
+                    return file;
             }
             continue;
         }
-        if (!child->placeholder && child->name.compare(name, Qt::CaseInsensitive) == 0)
-            return true;
+        if (child->name.compare(name, Qt::CaseInsensitive) == 0)
+            return child;
     }
-    return false;
+    return nullptr;
 }
 
 QModelIndex ExplorerModel::existingIndex(const QString &path) const
@@ -523,11 +521,13 @@ bool ExplorerModel::setData(const QModelIndex &index, const QVariant &value, int
     const QString directory = node->parent->path;
     node->name = name;
     const QString newPath = QDir::cleanPath(updated);
+    // A virtual folder keeps the path of the directory it is shown in, and
+    // the files inside it live in that directory.
     const auto rewrite = [](auto &&self, Node *current, const QString &path) -> void {
         current->path = path;
         for (Node *child : current->children) {
             if (!child->placeholder)
-                self(self, child, QDir(path).filePath(child->name));
+                self(self, child, child->virtualFolder ? path : QDir(path).filePath(child->name));
         }
     };
     rewrite(rewrite, node, newPath);
@@ -641,14 +641,9 @@ void ExplorerModel::startListing(Node *node)
                 entries.append(entry);
             }
         }
-        QCoreApplication *app = QCoreApplication::instance();
-        if (app == nullptr)
-            return;
-        QMetaObject::invokeMethod(app, [alive, path, generation, ok, entries] {
-            if (alive.isNull())
-                return;
+        postToUi(alive, [alive, path, generation, ok, entries] {
             alive->completeListing(path, generation, ok, entries);
-        }, Qt::QueuedConnection);
+        });
     }, ProcessLane::Pool, nullptr, firstRead);
 }
 
@@ -691,11 +686,7 @@ void ExplorerModel::completeListing(const QString &path, int generation, bool ok
             files.append(child);
     }
 
-    QList<int> active;
-    for (int group = 0; group < m_groups.size(); ++group) {
-        if (groupAppliesTo(m_groups.at(group), node->path))
-            active.append(group);
-    }
+    const QList<int> active = activeGroups(node->path);
     QList<QList<Node *>> buckets(m_groups.size());
     QList<Node *> loose;
     for (Node *file : files) {
@@ -710,14 +701,7 @@ void ExplorerModel::completeListing(const QString &path, int generation, bool ok
     for (int group : active) {
         if (!shouldShowGroup(m_groups.at(group), !buckets.at(group).isEmpty()))
             continue;
-        auto *folder = new Node;
-        folder->name = m_groups.at(group).name;
-        folder->iconName = m_groups.at(group).icon.isEmpty() ? folder->name : m_groups.at(group).icon;
-        folder->path = node->path;
-        folder->isDir = true;
-        folder->listed = true;
-        folder->virtualFolder = true;
-        folder->groupIndex = group;
+        Node *folder = newGroupNode(node, group);
         for (Node *file : buckets.at(group)) {
             file->parent = folder;
             folder->children.append(file);
@@ -819,22 +803,22 @@ QModelIndex ExplorerModel::indexOf(const Node *node) const
     return createIndex(row, 0, const_cast<Node *>(node));
 }
 
+// Walks down from the root one name at a time. A folder change names many
+// paths, and each listing ends with a lookup, so this must not visit the
+// whole tree: it costs the depth of the path times the entries of each folder
+// on the way.
 ExplorerModel::Node *ExplorerModel::find(const QString &path) const
 {
-    return m_root != nullptr ? findFrom(m_root, QDir::cleanPath(path)) : nullptr;
-}
-
-ExplorerModel::Node *ExplorerModel::findFrom(Node *node, const QString &clean) const
-{
-    // A virtual folder stores its real parent's path so renames land on disk.
-    // Matching it here would hide that parent.
-    if (!node->placeholder && !node->virtualFolder && samePath(node->path, clean))
-        return node;
-    for (Node *child : node->children) {
-        if (Node *found = findFrom(child, clean))
-            return found;
+    if (m_root == nullptr || !pathInside(path, m_root->path))
+        return nullptr;
+    const QString below = QDir::cleanPath(path).mid(m_root->path.size());
+    Node *node = m_root;
+    for (const QString &name : below.split(QLatin1Char('/'), Qt::SkipEmptyParts)) {
+        node = childNamed(node, name);
+        if (node == nullptr)
+            return nullptr;
     }
-    return nullptr;
+    return node;
 }
 
 void ExplorerModel::discardNode(Node *node)
@@ -890,17 +874,25 @@ ExplorerModel::Node *ExplorerModel::ensureGroup(Node *directory, int groupIndex)
     }
 
     beginInsertRows(indexOf(directory), row, row);
+    Node *folder = newGroupNode(directory, groupIndex);
+    folder->parent = directory;
+    directory->children.insert(row, folder);
+    endInsertRows();
+    return folder;
+}
+
+ExplorerModel::Node *ExplorerModel::newGroupNode(const Node *directory, int groupIndex) const
+{
+    const FileGroup &group = m_groups.at(groupIndex);
     auto *folder = new Node;
-    folder->name = m_groups.at(groupIndex).name;
-    folder->iconName = m_groups.at(groupIndex).icon.isEmpty() ? folder->name : m_groups.at(groupIndex).icon;
+    folder->name = group.name;
+    folder->iconName = group.icon.isEmpty() ? group.name : group.icon;
+    // The real directory, so a file renamed inside the group lands on disk there.
     folder->path = directory->path;
     folder->isDir = true;
     folder->listed = true;
     folder->virtualFolder = true;
     folder->groupIndex = groupIndex;
-    folder->parent = directory;
-    directory->children.insert(row, folder);
-    endInsertRows();
     return folder;
 }
 
@@ -914,16 +906,5 @@ void ExplorerModel::regroupFile(const QString &path)
         return;
 
     const int group = groupFor(directory->path, node->name);
-    Node *destination = group >= 0 ? ensureGroup(directory, group) : directory;
-    if (destination == node->parent)
-        return;
-
-    const int oldRow = node->parent->children.indexOf(node);
-    const int newRow = fileRow(destination, node->name);
-    if (!beginMoveRows(indexOf(node->parent), oldRow, oldRow, indexOf(destination), newRow))
-        return;
-    node->parent->children.removeAt(oldRow);
-    node->parent = destination;
-    destination->children.insert(newRow, node);
-    endMoveRows();
+    moveNode(node, group >= 0 ? ensureGroup(directory, group) : directory);
 }

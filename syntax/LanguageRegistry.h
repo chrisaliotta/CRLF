@@ -6,10 +6,6 @@
 #include <QList>
 #include <QString>
 
-// Install folder for a packaged build ({app}\bin\CRLF.exe lives one level
-// down), or the directory containing the executable for a dev build.
-QString programDirectory();
-
 // Loads every language JSON from the program folder's styles directory.
 // A file whose name matches one already loaded replaces it. Unknown
 // extensions map to Plain Text.

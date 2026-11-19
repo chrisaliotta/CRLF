@@ -15,14 +15,19 @@ struct LinuxPath
     bool valid() const { return !distro.isEmpty(); }
 };
 
-// Installed distro names. The default distro is first.
+// The path of wsl.exe.
+QString executable();
+
+// Installed distro names. The default distro is first. Starts wsl.exe and
+// waits for it, so it is called from orchestrator work only.
 QStringList distros();
 
-// Absolute Linux home for `distro`, or empty when WSL cannot answer.
+// Absolute Linux home for `distro`, or empty when WSL cannot answer. Starts
+// wsl.exe and waits for it, so it is called from orchestrator work only.
 QString home(const QString &distro);
 
-// `~` and `~/...` expand to that distro's home. The result is a
-// \\wsl.localhost path QFile can open.
+// The \\wsl.localhost path QFile can open for an absolute Linux path in
+// `distro`. Only rewrites the string; `~` is the caller's to expand.
 QString toWindows(const QString &distro, const QString &linuxPath);
 
 // Empty when `windowsPath` is not under \\wsl.localhost or \\wsl$.

@@ -8,7 +8,6 @@
 
 #include <functional>
 
-class QObject;
 class QThreadPool;
 
 // One row on the Processes page. The list is a copy posted to the UI thread;

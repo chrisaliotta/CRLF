@@ -1,5 +1,7 @@
 #include "agent/AgentTerminals.h"
 
+#include "agent/AgentSession.h"
+
 #include "process/ProcessLaunch.h"
 #include "process/ProcessOrchestrator.h"
 #include "io/WslPath.h"
@@ -76,7 +78,7 @@ QString AgentTerminals::create(const QJsonObject &params, const QString &default
 {
     const QString id = QStringLiteral("t%1").arg(++m_next);
     auto *terminal = new Terminal;
-    terminal->key = QStringLiteral("agent-terminal:") + id;
+    terminal->key = AgentSession::terminalKeyPrefix() + id;
     const QString cwd = params.value(QLatin1String("cwd")).toString();
     terminal->directory = cwd.isEmpty() ? defaultDirectory : cwd;
     terminal->line = shellLine(params.value(QLatin1String("command")).toString(),

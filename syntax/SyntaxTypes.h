@@ -1,11 +1,56 @@
 #pragma once
 
-#include "Types.h"
-
 #include <QRegularExpression>
 #include <QString>
 
-// Module-local types for the syntax engine.
+// The types of the syntax engine: what a language definition is made of.
+
+enum class TokenRole {
+    Text,
+    Keyword,
+    Type,
+    String,
+    Number,
+    Comment,
+    Preprocessor,
+    Function,
+    Operator,
+};
+
+enum class FoldMode {
+    None,
+    Delimiter,
+    Indent,
+    // Markdown-style: a heading of level N owns everything up to the next
+    // heading of level <= N.
+    Heading,
+};
+
+struct FoldPair {
+    QString open;
+    QString close;
+};
+
+inline TokenRole tokenRoleFromName(const QString &name)
+{
+    if (name == QLatin1String("keyword")) return TokenRole::Keyword;
+    if (name == QLatin1String("type")) return TokenRole::Type;
+    if (name == QLatin1String("string")) return TokenRole::String;
+    if (name == QLatin1String("number")) return TokenRole::Number;
+    if (name == QLatin1String("comment")) return TokenRole::Comment;
+    if (name == QLatin1String("preprocessor")) return TokenRole::Preprocessor;
+    if (name == QLatin1String("function")) return TokenRole::Function;
+    if (name == QLatin1String("operator")) return TokenRole::Operator;
+    return TokenRole::Text;
+}
+
+inline FoldMode foldModeFromName(const QString &name)
+{
+    if (name == QLatin1String("delimiter")) return FoldMode::Delimiter;
+    if (name == QLatin1String("indent")) return FoldMode::Indent;
+    if (name == QLatin1String("heading")) return FoldMode::Heading;
+    return FoldMode::None;
+}
 
 struct StringRule {
     QString start;

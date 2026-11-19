@@ -36,6 +36,11 @@ SyntaxRunner::SyntaxRunner(QObject *parent)
 {
 }
 
+QString SyntaxRunner::keyFor(quintptr editorId)
+{
+    return keyPrefix() + QString::number(editorId);
+}
+
 SyntaxRunner::~SyntaxRunner()
 {
     cancelAll();
@@ -66,7 +71,7 @@ void SyntaxRunner::start(const SyntaxRequest &request)
 void SyntaxRunner::cancel(quintptr editorId)
 {
     if (m_orchestrator != nullptr)
-        m_orchestrator->cancel(QStringLiteral("syntax:%1").arg(editorId));
+        m_orchestrator->cancel(keyFor(editorId));
     Running *running = m_running.value(editorId);
     if (!running)
         return;
@@ -104,7 +109,7 @@ void SyntaxRunner::launch(const SyntaxRequest &request)
             const QByteArray bytes = running->process->readAllStandardError();
             running->errors += bytes;
             if (m_orchestrator != nullptr && !bytes.isEmpty())
-                m_orchestrator->appendLog(QStringLiteral("syntax:%1").arg(editorId), QString::fromUtf8(bytes));
+                m_orchestrator->appendLog(keyFor(editorId), QString::fromUtf8(bytes));
         });
         connect(running->process, &QProcess::finished, this, [this, editorId](int exitCode, QProcess::ExitStatus status) {
             Running *done = m_running.value(editorId);
@@ -115,7 +120,7 @@ void SyntaxRunner::launch(const SyntaxRequest &request)
             const QByteArray tail = done->process->readAllStandardError();
             done->errors += tail;
             if (m_orchestrator != nullptr && !tail.isEmpty())
-                m_orchestrator->appendLog(QStringLiteral("syntax:%1").arg(editorId), QString::fromUtf8(tail));
+                m_orchestrator->appendLog(keyFor(editorId), QString::fromUtf8(tail));
 
             if (done->hasPending) {
                 const SyntaxRequest next = done->pending;
@@ -130,7 +135,7 @@ void SyntaxRunner::launch(const SyntaxRequest &request)
                 done->discard = false;
                 done->stopRequested = false;
                 if (m_orchestrator != nullptr)
-                    m_orchestrator->release(QStringLiteral("syntax:%1").arg(editorId), token);
+                    m_orchestrator->release(keyFor(editorId), token);
                 return;
             }
 
@@ -148,7 +153,7 @@ void SyntaxRunner::launch(const SyntaxRequest &request)
                     emit completed(editorId, done->request.revision, spans);
             }
             if (m_orchestrator != nullptr)
-                m_orchestrator->release(QStringLiteral("syntax:%1").arg(editorId), token);
+                m_orchestrator->release(keyFor(editorId), token);
         });
         connect(running->process, &QProcess::errorOccurred, this, [this, editorId](QProcess::ProcessError error) {
             if (error != QProcess::FailedToStart)
@@ -158,14 +163,14 @@ void SyntaxRunner::launch(const SyntaxRequest &request)
                 return;
             emit failed(editorId, failedRun->process->errorString());
             if (m_orchestrator != nullptr)
-                m_orchestrator->release(QStringLiteral("syntax:%1").arg(editorId), failedRun->token);
+                m_orchestrator->release(keyFor(editorId), failedRun->token);
         });
     }
 
     running->request = request;
     running->token = m_orchestrator == nullptr
                          ? 0
-                         : m_orchestrator->currentToken(QStringLiteral("syntax:%1").arg(request.editorId));
+                         : m_orchestrator->currentToken(keyFor(request.editorId));
     running->stopRequested = false;
     running->discard = false;
     running->captured.clear();
@@ -174,7 +179,7 @@ void SyntaxRunner::launch(const SyntaxRequest &request)
 
     if (m_allowed && !m_allowed(QStringLiteral("syntax"))) {
         if (m_orchestrator != nullptr)
-            m_orchestrator->release(QStringLiteral("syntax:%1").arg(request.editorId), running->token);
+            m_orchestrator->release(keyFor(request.editorId), running->token);
         return;
     }
 

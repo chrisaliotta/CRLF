@@ -24,11 +24,9 @@ class SymbolIndex : public QObject
     Q_OBJECT
 
 public:
-    explicit SymbolIndex(const LanguageRegistry *registry, QObject *parent = nullptr);
+    SymbolIndex(const LanguageRegistry *registry, ProcessOrchestrator *orchestrator, QObject *parent = nullptr);
     // Stops a project walk that is still running, so exit does not wait for it.
     ~SymbolIndex() override;
-
-    void setOrchestrator(ProcessOrchestrator *orchestrator) { m_orchestrator = orchestrator; }
 
     // Replaces the on-disk index. An empty root drops every file that is not
     // an open buffer. A repeat of the same root and hide list does nothing.
@@ -83,16 +81,6 @@ private:
         int defaultColumn = 0;
     };
 
-    struct DiskFile {
-        QString path;
-        bool ignoreCase = false;
-        QList<Hit> hits;
-        QList<ModuleBinding> modules;
-        QString defaultName;
-        int defaultLine = 0;
-        int defaultColumn = 0;
-    };
-
     QString sliceKey(quintptr editorId, const QString &path) const;
     bool bufferOwns(const QString &path) const;
     bool insideProject(const QString &path) const;
@@ -120,16 +108,17 @@ private:
     SymbolLocation hitLocation(const Slice &slice, const QString &name, int skipLine = 0,
                               int skipColumn = 0) const;
     SymbolLocation lookupExport(const QString &path, const QString &imported, int depth) const;
-    static void fillSlice(Slice &slice, const QList<Hit> &hits, const QList<ModuleBinding> &modules,
-                          const QString &defaultName, int defaultLine, int defaultColumn);
+    // What one scan found, as the index keeps it. `editorId` is 0 for a file
+    // read from disk.
+    static Slice sliceFrom(const QString &path, quintptr editorId, bool ignoreCase, const SymbolScan &scan);
     static bool namesEqual(const QString &left, const QString &right, bool ignoreCase);
     void releaseKey(const QString &key);
     void scheduleDiskFile(const QString &path);
     void rebuild();
-    void applyDisk(int generation, const QList<DiskFile> &files);
+    void applyDisk(int generation, const QList<Slice> &files);
 
     const LanguageRegistry *m_registry;
-    ProcessOrchestrator *m_orchestrator = nullptr;
+    ProcessOrchestrator *m_orchestrator;
     bool m_enabled = true;
     bool m_external = true;
     QString m_root;

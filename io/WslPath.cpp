@@ -8,12 +8,10 @@ namespace WslPath {
 
 namespace {
 
-const QString kWslExe = QStringLiteral("C:/Windows/System32/wsl.exe");
-
 QByteArray run(const QStringList &arguments, int timeoutMs)
 {
     QProcess process;
-    process.setProgram(kWslExe);
+    process.setProgram(executable());
     process.setArguments(arguments);
     process.start();
     if (!process.waitForFinished(timeoutMs))
@@ -50,6 +48,11 @@ QString decodeList(const QByteArray &bytes)
 }
 
 } // namespace
+
+QString executable()
+{
+    return QStringLiteral("C:/Windows/System32/wsl.exe");
+}
 
 QStringList distros()
 {
@@ -89,17 +92,7 @@ QString home(const QString &distro)
 
 QString toWindows(const QString &distro, const QString &linuxPath)
 {
-    QString expanded = linuxPath.trimmed();
-    if (expanded.isEmpty() || expanded == QLatin1String("~"))
-        expanded = home(distro);
-    else if (expanded.startsWith(QLatin1String("~/")))
-        expanded = home(distro) + expanded.mid(1);
-    if (expanded.isEmpty())
-        expanded = QStringLiteral("/");
-    if (!expanded.startsWith(QLatin1Char('/')))
-        expanded.prepend(QLatin1Char('/'));
-
-    QString suffix = expanded.mid(1);
+    QString suffix = linuxPath.mid(1);
     suffix.replace(QLatin1Char('/'), QLatin1Char('\\'));
     QString windows = QStringLiteral("\\\\wsl.localhost\\") + distro;
     if (!suffix.isEmpty())

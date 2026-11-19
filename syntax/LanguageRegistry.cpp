@@ -1,16 +1,9 @@
 #include "syntax/LanguageRegistry.h"
 
-#include <QCoreApplication>
+#include "io/ProgramPaths.h"
+
 #include <QDir>
 #include <QFileInfo>
-
-QString programDirectory()
-{
-    QDir dir(QCoreApplication::applicationDirPath());
-    if (dir.dirName().compare(QLatin1String("bin"), Qt::CaseInsensitive) == 0)
-        dir.cdUp();
-    return dir.path();
-}
 
 namespace {
 

@@ -14,7 +14,6 @@
 namespace {
 
 const QByteArray kGroupMarker = QByteArrayLiteral("CRLF_PGID:");
-const QString kWslExe = QStringLiteral("C:/Windows/System32/wsl.exe");
 
 #ifdef Q_OS_WIN
 
@@ -79,7 +78,7 @@ void ProcessLaunch::startShell(QProcess *process, const QString &workingDirector
         m_distro = linux.distro;
         m_groupPending = true;
         const QString script = QStringLiteral("printf 'CRLF_PGID:%s\\n' \"$$\"; ") + commandText;
-        process->setProgram(kWslExe);
+        process->setProgram(WslPath::executable());
         process->setNativeArguments({});
         process->setArguments({QStringLiteral("-d"), linux.distro, QStringLiteral("--cd"), linux.path,
                                QStringLiteral("--"), QStringLiteral("bash"), QStringLiteral("-lc"), script});
@@ -112,7 +111,7 @@ void ProcessLaunch::startProgram(QProcess *process, const QString &workingDirect
     const WslPath::LinuxPath linux = WslPath::toLinux(workingDirectory);
     if (linux.valid()) {
         m_distro = linux.distro;
-        process->setProgram(kWslExe);
+        process->setProgram(WslPath::executable());
         process->setArguments(QStringList{QStringLiteral("-d"), linux.distro, QStringLiteral("--cd"), linux.path,
                                           QStringLiteral("--exec"), program}
                               + arguments);
@@ -176,7 +175,7 @@ void ProcessLaunch::stopTree(QObject *owner)
 #ifdef Q_OS_WIN
     if (!m_distro.isEmpty() && m_linuxGroup > 0) {
         auto *killer = new QProcess(owner);
-        killer->setProgram(kWslExe);
+        killer->setProgram(WslPath::executable());
         killer->setArguments({QStringLiteral("-d"), m_distro, QStringLiteral("--"), QStringLiteral("kill"),
                               QStringLiteral("--"), QString::number(-m_linuxGroup)});
         QObject::connect(killer, &QProcess::finished, killer, &QObject::deleteLater);

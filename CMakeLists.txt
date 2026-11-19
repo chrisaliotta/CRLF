@@ -72,6 +72,10 @@ crlf_module(crlf_io
         io/LineDiff.cpp
         io/NamePattern.h
         io/NamePattern.cpp
+        io/PathCompare.h
+        io/PathCompare.cpp
+        io/ProgramPaths.h
+        io/ProgramPaths.cpp
         io/SessionStore.h
         io/SessionStore.cpp
         io/WslPath.h
@@ -90,6 +94,9 @@ crlf_module(crlf_process
         process/ProcessLaunch.cpp
         process/ProcessOrchestrator.h
         process/ProcessOrchestrator.cpp
+        process/ProcessRouter.h
+        process/ProcessRouter.cpp
+        process/UiPost.h
     LINK crlf_io
 )
 
@@ -117,6 +124,7 @@ crlf_module(crlf_agent
         agent/JsonRpc.cpp
         agent/AcpTypes.h
         agent/AcpTypes.cpp
+        agent/AgentPermissions.h
         agent/AgentPolicy.h
         agent/AgentPolicy.cpp
         agent/AgentSession.h
@@ -141,6 +149,7 @@ crlf_module(crlf_git
 )
 
 # The .crlf files and workspace trust. No widgets; Gui is for QKeySequence.
+# An `agents` entry carries permissions, whose types are a header in agent/.
 crlf_module(crlf_project
     SOURCES
         project/ProjectCommands.h
@@ -153,7 +162,7 @@ crlf_module(crlf_project
         project/ProjectTrustGate.cpp
         project/WorkspaceSeed.h
         project/WorkspaceSeed.cpp
-    LINK crlf_agent crlf_process Qt6::Gui
+    LINK crlf_process Qt6::Gui
 )
 
 crlf_module(crlf_editor
@@ -212,9 +221,11 @@ crlf_module(crlf_explorer
         explorer/FolderWatch.cpp
         explorer/FileIconTheme.h
         explorer/FileIconTheme.cpp
+        explorer/IconThemes.h
+        explorer/IconThemes.cpp
         explorer/TemplateDialog.h
         explorer/TemplateDialog.cpp
-    LINK crlf_project crlf_git crlf_syntax Qt6::Widgets Qt6::Svg
+    LINK crlf_project crlf_git Qt6::Widgets Qt6::Svg
 )
 
 # The open documents and the panes around them.
@@ -244,9 +255,10 @@ crlf_module(crlf_workspace
 qt_add_executable(${PROJECT_NAME}
     MANUAL_FINALIZATION
     app/main.cpp
-    Types.h
     app/MainWindow.h
     app/MainWindow.cpp
+    app/ChromeStyle.h
+    app/ChromeStyle.cpp
     app/SingleInstance.h
     app/SingleInstance.cpp
     app/TitleBar.h
@@ -257,10 +269,16 @@ qt_add_executable(${PROJECT_NAME}
     app/OpenWith.cpp
     services/CommandRunner.h
     services/CommandRunner.cpp
+    services/CommandController.h
+    services/CommandController.cpp
     services/SyntaxRunner.h
     services/SyntaxRunner.cpp
+    services/SyntaxController.h
+    services/SyntaxController.cpp
     services/CompletionSession.h
     services/CompletionSession.cpp
+    services/CompletionController.h
+    services/CompletionController.cpp
     agent/AgentHost.h
     agent/AgentHost.cpp
     agent/AgentPanel.h
@@ -271,8 +289,12 @@ qt_add_executable(${PROJECT_NAME}
     git/SourceControl.cpp
     git/SourceControlPanel.h
     git/SourceControlPanel.cpp
+    git/GitController.h
+    git/GitController.cpp
     project/TrustBar.h
     project/TrustBar.cpp
+    project/ProjectController.h
+    project/ProjectController.cpp
     resources/resources.qrc
     resources/app_icon.rc
 )
