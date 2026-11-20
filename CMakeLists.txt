@@ -259,6 +259,8 @@ qt_add_executable(${PROJECT_NAME}
     app/MainWindow.cpp
     app/ChromeStyle.h
     app/ChromeStyle.cpp
+    app/WindowManager.h
+    app/WindowManager.cpp
     app/SingleInstance.h
     app/SingleInstance.cpp
     app/TitleBar.h

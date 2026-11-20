@@ -5,8 +5,8 @@
 #include "agent/AgentPanel.h"
 #include "agent/AgentSession.h"
 #include "app/ChromeStyle.h"
-#include "app/OpenWith.h"
 #include "app/TitleBar.h"
+#include "app/WindowManager.h"
 #include "editor/CodeEditor.h"
 #include "editor/FoldController.h"
 #include "explorer/ExplorerPanel.h"
@@ -55,7 +55,6 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
-#include <QSettings>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTextCursor>
@@ -70,47 +69,8 @@
 #endif
 
 namespace {
-constexpr auto kPersistSetting = "persistUnsavedEdits";
-constexpr auto kExplorerRootSetting = "explorerRoot";
-constexpr auto kExplorerVisibleSetting = "explorerVisible";
-constexpr auto kSourceControlVisibleSetting = "sourceControlVisible";
-constexpr auto kAgentVisibleSetting = "agentVisible";
-constexpr auto kTerminalVisibleSetting = "terminalVisible";
-constexpr auto kThemeSetting = "theme";
-constexpr auto kHexColumnsSetting = "hexBytesPerRow";
-constexpr auto kLineNumbersSetting = "lineNumbers";
-constexpr auto kSaveDirectorySetting = "saveDirectory";
-constexpr int kSessionSnapshotIntervalMs = 30000;
 constexpr int kResizeMargin = 6;
 constexpr int kMessageMs = 5000;
-
-QList<Theme> loadThemes()
-{
-    QList<Theme> themes;
-    const auto add = [&themes](const QString &path) {
-        const Theme theme = Theme::fromJsonFile(path);
-        for (int i = 0; i < themes.size(); ++i) {
-            if (themes.at(i).name == theme.name) {
-                themes[i] = theme;
-                return;
-            }
-        }
-        themes.append(theme);
-    };
-    const QDir dir(QDir(programDirectory()).filePath(QStringLiteral("themes")));
-    for (const QString &file : dir.entryList({QStringLiteral("*.json")}, QDir::Files))
-        add(dir.filePath(file));
-    return themes;
-}
-
-const Theme *themeNamed(const QList<Theme> &themes, const QString &name)
-{
-    for (const Theme &theme : themes) {
-        if (theme.name == name)
-            return &theme;
-    }
-    return &themes.first();
-}
 
 void addJsonFileMenu(QMenu *menu, const QString &directory, TabWorkspace *tabs)
 {
@@ -136,13 +96,12 @@ void withoutEcho(bool &busy, Work work)
 
 } // namespace
 
-MainWindow::MainWindow(QWidget *parent)
-    : QMainWindow(parent)
-    , m_themes(loadThemes())
+MainWindow::MainWindow(WindowManager *manager)
+    : m_manager(manager)
+    , m_icons(manager->iconThemes())
     , m_actions(this)
 {
-    const Theme *startupTheme =
-        themeNamed(m_themes, QSettings().value(kThemeSetting, QStringLiteral("Dark")).toString());
+    const Theme *startupTheme = m_manager->theme();
 
     // The orchestrator comes first: everything that does work is given it.
     // The process clients live on its thread and are reached by queued calls.
@@ -165,7 +124,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_gitClient->setOrchestrator(m_orchestrator);
     m_agentSession->setOrchestrator(m_orchestrator);
 
-    m_tabs = new TabWorkspace(&m_registry, startupTheme, m_orchestrator, this);
+    m_tabs = new TabWorkspace(m_manager->registry(), startupTheme, m_orchestrator, this);
     m_findBar = new FindBar(this);
     m_trustBar = new TrustBar(this);
     m_explorer = new ExplorerPanel(this);
@@ -208,31 +167,19 @@ MainWindow::MainWindow(QWidget *parent)
     connectActions();
     connectPanels();
     connectGit();
-    restoreSettings();
 
-    // Periodic snapshot so unsaved edits also survive crashes and power loss,
-    // not just graceful exits.
-    auto *sessionTimer = new QTimer(this);
-    sessionTimer->setInterval(kSessionSnapshotIntervalMs);
-    connect(sessionTimer, &QTimer::timeout, this, &MainWindow::persistSession);
-    sessionTimer->start();
+    // The choices every window shares.
+    m_actions.persistEdits->setChecked(m_manager->remembersEdits());
+    m_tabs->setBytesPerRow(m_manager->bytesPerRow());
+    m_actions.lineNumbers->setChecked(m_manager->lineNumbers());
+    m_tabs->setLineNumbersVisible(m_actions.lineNumbers->isChecked());
 
     resize(1100, 750);
     applyTheme(startupTheme);
-    if (QSettings().value(kTerminalVisibleSetting, false).toBool())
-        m_actions.terminal->setChecked(true);
     chooseIconTheme(m_icons.chosen());
     applyCustomFrame();
     refreshStatus();
     refreshGitActions();
-
-    QStringList extensions;
-    for (const LanguageDefinition &definition : m_registry.definitions())
-        extensions.append(definition.extensions);
-    QTimer::singleShot(0, this, [this, extensions] {
-        m_orchestrator->submit(QStringLiteral("associations"), QStringLiteral("File associations"), QString(), 0,
-                               QStringLiteral("registry"), [extensions] { registerOpenWith(extensions); });
-    });
 }
 
 MainWindow::~MainWindow()
@@ -389,28 +336,63 @@ void MainWindow::buildControllers()
             Qt::QueuedConnection);
 }
 
-void MainWindow::restoreSettings()
+void MainWindow::restore(const WindowSession &state, const QStringList &paths)
 {
-    const QSettings settings;
-    m_actions.persistEdits->setChecked(settings.value(kPersistSetting, true).toBool());
-    m_tabs->setBytesPerRow(settings.value(kHexColumnsSetting, 16).toInt());
-    m_actions.lineNumbers->setChecked(settings.value(kLineNumbersSetting, true).toBool());
-    m_tabs->setLineNumbersVisible(m_actions.lineNumbers->isChecked());
-    m_scopedRoot = settings.value(kExplorerRootSetting).toString();
-    m_saveDirectory = settings.value(kSaveDirectorySetting).toString();
-    if (m_saveDirectory.isEmpty())
-        m_saveDirectory = m_scopedRoot;
+    if (!state.geometry.isEmpty())
+        restoreGeometry(state.geometry);
+    m_scopedRoot = state.folder;
+    m_saveDirectory = state.saveDirectory.isEmpty() ? state.folder : state.saveDirectory;
     m_tabs->setSaveDirectory(m_saveDirectory);
 
-    // The saved folder may have been deleted or its drive unplugged since.
-    // The listing itself reports that; checking it here would stat a WSL
-    // share on the UI thread before the window is shown.
+    // The folder may have been deleted or its drive unplugged since. The
+    // listing itself reports that; checking it here would stat a WSL share
+    // on the UI thread before the window is shown.
     if (!m_scopedRoot.isEmpty()) {
         m_explorer->setRootPath(m_scopedRoot, false);
-        m_actions.explorer->setChecked(settings.value(kExplorerVisibleSetting).toBool());
+        m_actions.explorer->setChecked(state.explorer);
     }
-    m_actions.sourceControl->setChecked(settings.value(kSourceControlVisibleSetting, false).toBool());
-    m_actions.agent->setChecked(settings.value(kAgentVisibleSetting, false).toBool());
+    m_actions.sourceControl->setChecked(state.sourceControl);
+    m_actions.agent->setChecked(state.agent);
+    m_actions.terminal->setChecked(state.terminal);
+
+    if (state.documents.tabs.isEmpty()) {
+        finishStartup(paths);
+        return;
+    }
+    connect(m_tabs, &TabWorkspace::sessionRestored, this, [this, paths] { finishStartup(paths); },
+            Qt::SingleShotConnection);
+    m_tabs->restoreSession(state.documents);
+}
+
+WindowSession MainWindow::captureWindowSession(bool withTabs) const
+{
+    WindowSession state;
+    state.folder = m_explorer->rootPath();
+    state.saveDirectory = m_saveDirectory;
+    state.geometry = saveGeometry();
+    state.explorer = m_actions.explorer->isChecked();
+    state.sourceControl = m_actions.sourceControl->isChecked();
+    state.agent = m_actions.agent->isChecked();
+    state.terminal = m_actions.terminal->isChecked();
+    if (withTabs)
+        state.documents = m_tabs->captureSession();
+    return state;
+}
+
+void MainWindow::setLineNumbersVisible(bool visible)
+{
+    m_actions.lineNumbers->setChecked(visible);
+    m_tabs->setLineNumbersVisible(visible);
+}
+
+void MainWindow::setBytesPerRow(int columns)
+{
+    m_tabs->setBytesPerRow(columns);
+}
+
+void MainWindow::showRemembersEdits(bool enabled)
+{
+    m_actions.persistEdits->setChecked(enabled);
 }
 
 // Forces Windows to resend WM_NCCALCSIZE now that this window handles it,
@@ -430,6 +412,7 @@ void MainWindow::changeEvent(QEvent *event)
         m_titleBar->setMaximized(isMaximized());
     // Work done in a terminal or another program shows up on return.
     if (event->type() == QEvent::ActivationChange && isActiveWindow()) {
+        m_manager->windowActivated(this);
         m_sourceControl->refresh();
         m_explorer->refreshListed();
     }
@@ -489,40 +472,13 @@ bool MainWindow::nativeEvent(const QByteArray &eventType, void *message, qintptr
     return QMainWindow::nativeEvent(eventType, message, result);
 }
 
-void MainWindow::startSession(const QStringList &paths)
-{
-    if (!m_actions.persistEdits->isChecked()) {
-        finishStartup(paths);
-        return;
-    }
-    QPointer<MainWindow> alive(this);
-    m_orchestrator->submit(QStringLiteral("session-load"), QStringLiteral("Session"), QString(), 0,
-                           QStringLiteral("session"), [alive, store = m_sessionStore, paths] {
-        const Session session = store.load();
-        postToUi(alive, [alive, session, paths] {
-            if (session.tabs.isEmpty()) {
-                alive->finishStartup(paths);
-                return;
-            }
-            connect(alive->m_tabs, &TabWorkspace::sessionRestored, alive.data(),
-                    [alive, paths] { alive->finishStartup(paths); }, Qt::SingleShotConnection);
-            alive->m_tabs->restoreSession(session);
-        });
-    });
-}
-
 void MainWindow::finishStartup(const QStringList &paths)
 {
     for (const QString &path : paths)
         m_tabs->openFile(path);
     if (paths.isEmpty() && m_tabs->documentCount() == 0)
         m_tabs->newDocument();
-}
-
-void MainWindow::persistSession()
-{
-    if (m_actions.persistEdits->isChecked())
-        m_sessionStore.save(m_tabs->captureSession());
+    m_manager->windowRestored();
 }
 
 void MainWindow::openForwardedPaths(const QStringList &paths)
@@ -540,8 +496,10 @@ void MainWindow::buildMenus()
 
     QMenu *file = m_menuBar->addMenu(QStringLiteral("&File"));
     file->addAction(m_actions.newFile);
+    file->addAction(m_actions.newWindow);
     file->addAction(m_actions.open);
     file->addAction(m_actions.openFolder);
+    file->addAction(m_actions.openFolderInNewWindow);
     file->addAction(m_actions.openWslFolder);
     file->addAction(m_actions.copyApplicationFiles);
     file->addAction(m_actions.workspaceScripts);
@@ -583,11 +541,11 @@ void MainWindow::buildMenus()
     view->addSeparator();
     QMenu *themeMenu = view->addMenu(QStringLiteral("&Theme"));
     m_themeGroup = new QActionGroup(this);
-    for (const Theme &theme : m_themes) {
+    for (const Theme &theme : m_manager->themes()) {
         QAction *action = themeMenu->addAction(theme.name);
         action->setCheckable(true);
         m_themeGroup->addAction(action);
-        connect(action, &QAction::triggered, this, [this, theme = &theme] { applyTheme(theme); });
+        connect(action, &QAction::triggered, this, [this, theme = &theme] { m_manager->chooseTheme(theme); });
     }
     QMenu *iconMenu = view->addMenu(QStringLiteral("&File Icons"));
     iconMenu->addAction(QStringLiteral("Templates…"), this, [this] { editIconTemplates(); });
@@ -597,7 +555,7 @@ void MainWindow::buildMenus()
         QAction *action = iconMenu->addAction(theme.name);
         action->setCheckable(true);
         m_iconThemeGroup->addAction(action);
-        connect(action, &QAction::triggered, this, [this, name = theme.name] { chooseIconTheme(name); });
+        connect(action, &QAction::triggered, this, [this, name = theme.name] { m_manager->chooseIconTheme(name); });
     }
     QMenu *defaults = view->addMenu(QStringLiteral("Edit Defaults"));
     // The files are whatever the application folder holds when the menu opens.
@@ -617,7 +575,7 @@ void MainWindow::buildMenus()
     // entry tracks the active tab via refreshStatus.
     QMenu *language = m_menuBar->addMenu(QStringLiteral("&Language"));
     m_languageGroup = new QActionGroup(this);
-    for (const LanguageDefinition &definition : m_registry.definitions()) {
+    for (const LanguageDefinition &definition : m_manager->registry()->definitions()) {
         QAction *action = language->addAction(definition.name);
         action->setCheckable(true);
         m_languageGroup->addAction(action);
@@ -659,6 +617,13 @@ void MainWindow::buildMenus()
 void MainWindow::connectActions()
 {
     connect(m_actions.newFile, &QAction::triggered, m_tabs, &TabWorkspace::newDocument);
+    connect(m_actions.newWindow, &QAction::triggered, this, [this] { m_manager->newWindow(); });
+    connect(m_actions.openFolderInNewWindow, &QAction::triggered, this, [this] {
+        const QString path = QFileDialog::getExistingDirectory(this, QStringLiteral("Open Folder in New Window"),
+                                                               m_explorer->rootPath());
+        if (!path.isEmpty())
+            m_manager->newWindow(path);
+    });
     connect(m_actions.open, &QAction::triggered, this, &MainWindow::openFileDialog);
     connect(m_actions.openFolder, &QAction::triggered, this, [this] {
         if (chooseExplorerFolder())
@@ -669,16 +634,10 @@ void MainWindow::connectActions()
     connect(m_actions.workspaceScripts, &QAction::triggered, m_project, &ProjectController::review);
     connect(m_actions.save, &QAction::triggered, m_tabs, &TabWorkspace::saveCurrent);
     connect(m_actions.saveAs, &QAction::triggered, this, [this] { m_tabs->saveCurrentAs(m_saveDirectory); });
-    connect(m_actions.persistEdits, &QAction::toggled, this, [this](bool enabled) {
-        QSettings().setValue(kPersistSetting, enabled);
-        if (enabled)
-            persistSession();
-        else
-            m_sessionStore.clear();
-    });
+    connect(m_actions.persistEdits, &QAction::toggled, m_manager, &WindowManager::setRemembersEdits);
     connect(m_actions.closeTab, &QAction::triggered, this,
             [this] { m_tabs->closeTabKeepingOne(m_tabs->currentIndex()); });
-    connect(m_actions.quit, &QAction::triggered, this, &QWidget::close);
+    connect(m_actions.quit, &QAction::triggered, m_manager, &WindowManager::quit);
 
     connect(m_actions.undo, &QAction::triggered, this, [this] { m_tabs->currentEditor()->undo(); });
     connect(m_actions.redo, &QAction::triggered, this, [this] { m_tabs->currentEditor()->redo(); });
@@ -694,17 +653,14 @@ void MainWindow::connectActions()
             return;
         }
         m_explorer->setVisible(visible);
-        QSettings().setValue(kExplorerVisibleSetting, visible);
         updateSidebar();
     });
     connect(m_actions.sourceControl, &QAction::toggled, this, [this](bool visible) {
         m_sourcePanel->setVisible(visible);
-        QSettings().setValue(kSourceControlVisibleSetting, visible);
         updateSidebar();
     });
     connect(m_actions.agent, &QAction::toggled, this, [this](bool visible) {
         m_agentPanel->setVisible(visible);
-        QSettings().setValue(kAgentVisibleSetting, visible);
         if (!visible)
             return;
         m_agents->ensureStarted();
@@ -712,7 +668,6 @@ void MainWindow::connectActions()
     });
     connect(m_actions.terminal, &QAction::toggled, this, [this](bool visible) {
         withoutEcho(m_syncingTerminal, [this, visible] {
-            QSettings().setValue(kTerminalVisibleSetting, visible);
             if (visible)
                 m_bottom->showTerminal();
             else
@@ -731,10 +686,7 @@ void MainWindow::connectActions()
     });
 
     connect(m_actions.wordWrap, &QAction::toggled, m_tabs, &TabWorkspace::setWordWrap);
-    connect(m_actions.lineNumbers, &QAction::toggled, this, [this](bool visible) {
-        m_tabs->setLineNumbersVisible(visible);
-        QSettings().setValue(kLineNumbersSetting, visible);
-    });
+    connect(m_actions.lineNumbers, &QAction::toggled, m_manager, &WindowManager::setLineNumbers);
     // triggered (not toggled): refreshStatus syncs the checked state to the
     // active tab and must not re-enter the mode switch.
     connect(m_actions.hexMode, &QAction::triggered, m_tabs, &TabWorkspace::setCurrentHexMode);
@@ -743,10 +695,8 @@ void MainWindow::connectActions()
         const int columns = QInputDialog::getInt(this, QStringLiteral("Byte Columns"),
                                                  QStringLiteral("Columns:"), m_tabs->bytesPerRow(),
                                                  1, 64, 1, &accepted);
-        if (!accepted)
-            return;
-        QSettings().setValue(kHexColumnsSetting, columns);
-        m_tabs->setBytesPerRow(columns);
+        if (accepted)
+            m_manager->setBytesPerRow(columns);
     });
     connect(m_actions.zoomIn, &QAction::triggered, this, [this] { m_tabs->currentEditor()->zoom(1); });
     connect(m_actions.zoomOut, &QAction::triggered, this, [this] { m_tabs->currentEditor()->zoom(-1); });
@@ -770,7 +720,6 @@ void MainWindow::connectPanels()
     connect(m_tabs, &QTabWidget::tabCloseRequested, m_tabs, &TabWorkspace::closeTabKeepingOne);
     connect(m_tabs, &TabWorkspace::fileSaved, this, [this](const QString &directory) {
         m_saveDirectory = directory;
-        QSettings().setValue(kSaveDirectorySetting, directory);
         m_project->reload();
     });
     connect(m_tabs, &TabWorkspace::saveFailed, this, [this](const QString &path) {
@@ -786,25 +735,21 @@ void MainWindow::connectPanels()
         withoutEcho(m_syncingProcesses, [this, visible] { m_actions.processes->setChecked(visible); });
     });
     connect(m_bottom, &BottomPanel::terminalActive, this, [this](bool visible) {
-        withoutEcho(m_syncingTerminal, [this, visible] {
-            m_actions.terminal->setChecked(visible);
-            QSettings().setValue(kTerminalVisibleSetting, visible);
-        });
+        withoutEcho(m_syncingTerminal, [this, visible] { m_actions.terminal->setChecked(visible); });
     });
 
     connect(m_explorer, &ExplorerPanel::rootPathChanged, this, [this](const QString &path) {
-        QSettings().setValue(kExplorerRootSetting, path);
         m_actions.copyApplicationFiles->setEnabled(!path.isEmpty());
         if (path != m_scopedRoot) {
             m_scopedRoot = path;
             if (!path.isEmpty()) {
                 m_saveDirectory = path;
-                QSettings().setValue(kSaveDirectorySetting, path);
                 m_tabs->setSaveDirectory(path);
             }
         }
         m_project->reload();
     });
+    connect(m_explorer, &ExplorerPanel::newWindowRequested, m_manager, &WindowManager::newWindow);
     connect(m_explorer, &ExplorerPanel::fileActivated, m_tabs, &TabWorkspace::openFile);
     connect(m_explorer, &ExplorerPanel::pathMoved, m_tabs, &TabWorkspace::retargetPath);
     connect(m_explorer, &ExplorerPanel::closeRequested, this,
@@ -1047,7 +992,6 @@ void MainWindow::applyTheme(const Theme *theme)
                          chromeColor(*theme));
     for (QAction *action : m_themeGroup->actions())
         action->setChecked(action->text() == theme->name);
-    QSettings().setValue(kThemeSetting, theme->name);
 }
 
 void MainWindow::refreshStatus()
@@ -1106,12 +1050,11 @@ void MainWindow::refreshCompletionStatus()
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
-    // With persistence on, exiting loses nothing: the session carries every
-    // unsaved buffer, so no save prompts are needed.
-    if (m_actions.persistEdits->isChecked()) {
-        m_sessionStore.save(m_tabs->captureSession());
-    } else {
-        m_sessionStore.clear();
+    // A window that comes back at the next start with its unsaved text
+    // loses nothing by closing, so it asks nothing: the last window, or any
+    // window when the application quits, with Remember Unsaved Edits on.
+    // Any other close is the last chance to keep that text, so it asks.
+    if (!m_manager->keepsOnClose(this) || !m_manager->remembersEdits()) {
         const TabWorkspace::CloseResult closed = m_tabs->closeAllDocuments();
         // A document whose Save was chosen closes when its file is written.
         // The window closes after the last of them; one that could not be
@@ -1131,6 +1074,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
     m_commands->stopAll();
     m_syntax->stopAll();
     m_git->stopAll();
+    m_manager->windowClosed(this);
     event->accept();
 }
 

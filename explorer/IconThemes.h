@@ -12,10 +12,10 @@
 class IconThemes
 {
 public:
-    // Loads every theme in the program folder's icons directory.
-    IconThemes();
+    // `installed` is every theme in the program folder's icons directory,
+    // loaded once for the application and outliving this object.
+    explicit IconThemes(const QList<FileIconTheme> &installed);
 
-    // Stable for the life of this object: nothing is added after startup.
     const QList<FileIconTheme> &installed() const { return m_installed; }
     // The name of the theme chosen under View > File Icons. A choice that is
     // no longer installed reads as the first theme; empty when none is.
@@ -34,7 +34,7 @@ public:
 private:
     const FileIconTheme *named(const QString &name) const;
 
-    QList<FileIconTheme> m_installed;
+    const QList<FileIconTheme> &m_installed;
     ProjectIcons m_project;
     // Holds the project's composition so the explorer's pointer stays valid.
     FileIconTheme m_composed;

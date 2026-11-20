@@ -1,5 +1,5 @@
-#include "app/MainWindow.h"
 #include "app/SingleInstance.h"
+#include "app/WindowManager.h"
 #include "io/ProgramPaths.h"
 
 #include <QApplication>
@@ -53,10 +53,9 @@ int main(int argc, char *argv[])
         return 0;
     }
 
-    MainWindow window;
-    QObject::connect(&instance, &SingleInstance::pathsReceived,
-                     &window, &MainWindow::openForwardedPaths);
-    window.show();
-    QTimer::singleShot(0, &window, [paths, &window] { window.startSession(paths); });
+    // Declared after the application, so the windows are deleted first.
+    WindowManager windows;
+    QObject::connect(&instance, &SingleInstance::pathsReceived, &windows, &WindowManager::openPaths);
+    QTimer::singleShot(0, &windows, [paths, &windows] { windows.start(paths); });
     return QApplication::exec();
 }

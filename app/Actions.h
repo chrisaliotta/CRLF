@@ -13,8 +13,10 @@ struct Actions
     void setTextEditingEnabled(bool enabled);
 
     QAction *newFile;
+    QAction *newWindow;
     QAction *open;
     QAction *openFolder;
+    QAction *openFolderInNewWindow;
     QAction *openWslFolder;
     // Enabled while the explorer is scoped to a folder, which is the target.
     QAction *copyApplicationFiles;

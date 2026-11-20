@@ -24,22 +24,47 @@ struct SessionTab {
     int cursorPosition = 0;
 };
 
+// The tabs of one window.
 struct Session {
     int activeIndex = 0;
     QList<SessionTab> tabs;
 };
 
-// Persists the workspace session (open tabs including unsaved buffer
-// content) as a JSON file in the application data directory, so edits
-// survive an application exit or crash without being saved to their files.
+// One window as it is put back at the next start: where it was, the folder
+// its explorer is scoped to, which panels were showing, and its tabs. This
+// is the state two windows cannot share, so it is kept per window here and
+// not in the application's settings.
+struct WindowSession {
+    // The scoped folder. Empty when none was chosen.
+    QString folder;
+    // Where Save As opens.
+    QString saveDirectory;
+    // QWidget::saveGeometry(). Empty for a window that has not been placed.
+    QByteArray geometry;
+    bool explorer = false;
+    bool sourceControl = false;
+    bool agent = false;
+    bool terminal = false;
+    // Empty when Remember Unsaved Edits is off: the window comes back, its
+    // tabs do not.
+    Session documents;
+};
+
+// Persists the open windows as one JSON file in the application data
+// directory, so each window, its tabs, and the unsaved text in them survive
+// an application exit or crash.
 class SessionStore
 {
 public:
+    // The session file of the application.
     SessionStore();
+    explicit SessionStore(const QString &filePath);
 
-    void save(const Session &session) const;
-    Session load() const;
-    void clear() const;
+    void save(const QList<WindowSession> &windows) const;
+    // A file written before there were several windows holds one window's
+    // tabs and nothing else, and is read as that one window. No file is no
+    // windows.
+    QList<WindowSession> load() const;
 
 private:
     QString m_filePath;

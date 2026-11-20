@@ -657,8 +657,10 @@ void ExplorerPanel::showContextMenu(const QPoint &pos)
     const QString pasteTarget = !onItem || onFolder ? path : QFileInfo(path).absolutePath();
 
     QMenu menu(this);
-    if (onFolder)
+    if (onFolder) {
         menu.addAction(QStringLiteral("Scope to This Folder"), this, [this, path] { setRootPath(path); });
+        menu.addAction(QStringLiteral("Open in New Window"), this, [this, path] { emit newWindowRequested(path); });
+    }
     menu.addAction(QStringLiteral("Scope to Parent Folder"), this, &ExplorerPanel::scopeToParent)
         ->setEnabled(m_parentButton->isEnabled());
     menu.addSeparator();

@@ -8,8 +8,8 @@ constexpr auto kFileIconThemeSetting = "fileIconTheme";
 
 } // namespace
 
-IconThemes::IconThemes()
-    : m_installed(FileIconTheme::loadInstalled())
+IconThemes::IconThemes(const QList<FileIconTheme> &installed)
+    : m_installed(installed)
 {
 }
 

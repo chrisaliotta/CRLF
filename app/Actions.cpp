@@ -12,8 +12,10 @@ Actions::Actions(QObject *parent)
     };
 
     newFile = make(QStringLiteral("&New"), QKeySequence::New);
+    newWindow = make(QStringLiteral("New &Window"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N));
     open = make(QStringLiteral("&Open..."), QKeySequence::Open);
     openFolder = make(QStringLiteral("Open &Folder..."), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O));
+    openFolderInNewWindow = make(QStringLiteral("Open Folder in New Win&dow..."), QKeySequence());
     openWslFolder = make(QStringLiteral("Open &WSL Folder..."), QKeySequence());
     copyApplicationFiles = make(QStringLiteral("Copy Application Files to Wor&kspace..."), QKeySequence());
     copyApplicationFiles->setEnabled(false);

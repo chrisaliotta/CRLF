@@ -66,6 +66,8 @@ signals:
     void closeRequested();
     // The edited group list. MainWindow writes it into a workspace file.
     void virtualFoldersEdited(const QList<FileGroup> &groups);
+    // Open in New Window, on a folder.
+    void newWindowRequested(const QString &folder);
 
 private:
     QToolButton *makeHeaderButton(const QString &glyph, const QString &toolTip);

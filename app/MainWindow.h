@@ -7,7 +7,6 @@
 #include "process/ProcessOrchestrator.h"
 #include "process/ProcessRouter.h"
 #include "project/ProjectCommands.h"
-#include "syntax/LanguageRegistry.h"
 #include "syntax/Theme.h"
 
 #include <QList>
@@ -41,24 +40,41 @@ class SyntaxRunner;
 class TabWorkspace;
 class TitleBar;
 class TrustBar;
+class WindowManager;
 
-// The window. It builds every module, lays the panels out, owns the menus
+// One window. It builds every module, lays the panels out, owns the menus
 // and the status bar, and connects one feature's signals to another's. What
 // a feature knows and does lives in that feature's controller; this class
-// holds widgets, actions, and controllers. See docs/architecture.md.
+// holds widgets, actions, and controllers. A window has its own
+// orchestrator, tabs, and controllers, and shares the languages, themes,
+// and application-wide choices through its WindowManager. See
+// docs/architecture.md.
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
 
 public:
-    explicit MainWindow(QWidget *parent = nullptr);
+    explicit MainWindow(WindowManager *manager);
     ~MainWindow() override;
 
-    // Restores the persisted session (when enabled), opens any command-line
-    // paths on top, and guarantees at least one tab.
-    void startSession(const QStringList &paths);
+    // Puts the window where `state` had it, scopes its folder, shows its
+    // panels, and restores its tabs. `paths` open on top, and the window is
+    // left with at least one tab.
+    void restore(const WindowSession &state, const QStringList &paths);
+    // The window as the session keeps it. Without `withTabs` its tabs are
+    // left out, for when unsaved edits are not remembered.
+    WindowSession captureWindowSession(bool withTabs) const;
     // Files handed over by a second application launch.
     void openForwardedPaths(const QStringList &paths);
+    // Where this window's work runs. The manager reads the session on it.
+    ProcessOrchestrator *orchestrator() const { return m_orchestrator; }
+
+    // The application-wide choices, as the manager hands them to each window.
+    void applyTheme(const Theme *theme);
+    void chooseIconTheme(const QString &name);
+    void setLineNumbersVisible(bool visible);
+    void setBytesPerRow(int columns);
+    void showRemembersEdits(bool enabled);
 
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -76,7 +92,6 @@ private:
     void connectActions();
     void connectPanels();
     void connectGit();
-    void restoreSettings();
 
     void openFileDialog();
     // Returns false when the user cancels the folder picker.
@@ -85,13 +100,10 @@ private:
     void offerWslDistros(const QStringList &names);
     void offerWslPath(const QString &distro, const QString &home);
     void gotoLine();
-    void applyTheme(const Theme *theme);
-    void chooseIconTheme(const QString &name);
     void editIconTemplates();
     void refreshStatus();
     void refreshCompletionStatus();
     void refreshGitActions();
-    void persistSession();
     void finishStartup(const QStringList &paths);
 
     // Where the search for the project starts: the scoped folder, or the
@@ -126,12 +138,7 @@ private:
     // neither is open.
     void updateSidebar();
 
-    LanguageRegistry m_registry;
-    SessionStore m_sessionStore;
-    // Every JSON in the program folder's themes directory. A later file with
-    // the same name replaces the earlier one. Pointers into this list stay
-    // valid: nothing is added after startup.
-    QList<Theme> m_themes;
+    WindowManager *m_manager;
     IconThemes m_icons;
     Actions m_actions;
     ProcessRouter m_router;
