@@ -341,6 +341,13 @@ if(CRLF_BUILD_TESTS)
     # that a change made on disk reaches the tree.
     crlf_test(ExplorerModelTests crlf_explorer)
 
+    # Open, save, Save As, and close on the real tab strip. It reads the
+    # languages and a theme from beside the program, which building the
+    # application copies there, and runs without a screen.
+    crlf_test(TabWorkspaceTests crlf_workspace)
+    add_dependencies(TabWorkspaceTests ${PROJECT_NAME})
+    set_tests_properties(TabWorkspaceTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
     # The reference agent against scripted providers. Needs python on PATH.
     add_test(NAME ReferenceAgentTests
         COMMAND python "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_agent_tests.py")

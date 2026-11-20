@@ -770,9 +770,12 @@ bool TabWorkspace::saveCurrentAs(const QString &directory)
         suggested = QDir(directory).filePath(name);
     }
     const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Save As"), suggested);
-    if (path.isEmpty())
-        return false;
+    return !path.isEmpty() && saveCurrentTo(path);
+}
 
+bool TabWorkspace::saveCurrentTo(const QString &path)
+{
+    QWidget *page = currentWidget();
     Page &entry = m_pages[page];
     const QString previous = entry.file.path();
     entry.file.setPath(path);

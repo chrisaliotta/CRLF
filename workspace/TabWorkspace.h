@@ -63,6 +63,9 @@ public:
     // `directory` is where the dialog opens. An existing document keeps its
     // file name, but the dialog does not start in that file's old folder.
     bool saveCurrentAs(const QString &directory);
+    // Gives the current document `path` and writes it there: what Save As
+    // does once the dialog has answered.
+    bool saveCurrentTo(const QString &path);
     // Returns false when the user cancels the unsaved-changes prompt.
     bool closeTab(int index);
     // Closes the tab and, when it was the last document, opens an untitled one.

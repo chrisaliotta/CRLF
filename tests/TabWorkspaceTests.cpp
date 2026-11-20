@@ -1,0 +1,195 @@
+// Confirms what the tab strip promises about a document and its file: a
+// file opens once, Save puts the editor's text on disk and only then takes
+// the modified mark off, Save As moves the document to its new file, and
+// closing a tab with unsaved text asks first and does what was answered.
+// These are the paths a user's work can be lost on, so they are pinned with
+// a real folder and the real widgets. The window is not shown; the suite
+// runs on Qt's offscreen platform. See docs/decisions/0022-save-runs-off-the-ui-thread.md.
+
+#include "editor/CodeEditor.h"
+#include "io/ProgramPaths.h"
+#include "process/ProcessOrchestrator.h"
+#include "syntax/LanguageRegistry.h"
+#include "syntax/Theme.h"
+#include "workspace/TabWorkspace.h"
+
+#include <QAbstractButton>
+#include <QApplication>
+#include <QDir>
+#include <QFile>
+#include <QMessageBox>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
+
+#include <memory>
+
+namespace {
+
+constexpr int kWaitMs = 10000;
+
+void writeFile(const QString &path, const QByteArray &text)
+{
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(text);
+}
+
+QByteArray readFile(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return file.readAll();
+}
+
+// Presses `button` on the question the next call is about to ask. The
+// question runs its own event loop, so the answer has to be queued first.
+void answerNextQuestion(QMessageBox::StandardButton button)
+{
+    QTimer::singleShot(0, qApp, [button] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        QVERIFY(box != nullptr);
+        box->button(button)->click();
+    });
+}
+
+} // namespace
+
+class TabWorkspaceTests : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    // The languages and the theme are files beside the program, which the
+    // build copies there, so they are loaded once for the suite.
+    void initTestCase()
+    {
+        m_registry = std::make_unique<LanguageRegistry>();
+        m_theme = Theme::fromJsonFile(QDir(programDirectory()).filePath(QStringLiteral("themes/dark.json")));
+    }
+
+    // One document, a.txt holding "one\n", open in a fresh tab strip.
+    void init()
+    {
+        m_directory = std::make_unique<QTemporaryDir>();
+        QVERIFY(m_directory->isValid());
+        m_path = QDir(m_directory->path()).filePath(QStringLiteral("a.txt"));
+        writeFile(m_path, "one\n");
+
+        m_tabs = std::make_unique<TabWorkspace>(m_registry.get(), &m_theme, &m_orchestrator);
+        m_tabs->openFile(m_path);
+        QTRY_VERIFY_WITH_TIMEOUT(m_tabs->currentEditor() != nullptr, kWaitMs);
+        QCOMPARE(m_tabs->currentEditor()->toPlainText(), QStringLiteral("one\n"));
+    }
+
+    // Pool work still on its way back must find the tabs gone, not half
+    // destroyed, so the tabs go first and the events are drained.
+    void cleanup()
+    {
+        m_tabs.reset();
+        QCoreApplication::processEvents();
+        m_directory.reset();
+    }
+
+    // The explorer, a definition link, and the command line can all ask for
+    // a file that is already open. It must come to the front, not open a
+    // second tab whose edits would then fight the first one's.
+    void aFileOpensInOneTab()
+    {
+        m_tabs->newDocument();
+        QCOMPARE(m_tabs->documentCount(), 2);
+        m_tabs->openFile(QDir::toNativeSeparators(m_path).toUpper());
+        QCOMPARE(m_tabs->documentCount(), 2);
+        QCOMPARE(m_tabs->fileFor(m_tabs->currentWidget()).path(), m_path);
+    }
+
+    // Save puts the editor's text in the file and announces it. The
+    // modified mark is the user's only evidence that the text is safe, so
+    // it comes off only once the file holds that text.
+    void savingWritesTheFileThenClearsTheMark()
+    {
+        CodeEditor *editor = m_tabs->currentEditor();
+        editor->insertPlainText(QStringLiteral("zero\n"));
+        QVERIFY(editor->document()->isModified());
+
+        QSignalSpy saved(m_tabs.get(), &TabWorkspace::fileSaved);
+        m_tabs->saveCurrent();
+        QTRY_COMPARE_WITH_TIMEOUT(saved.size(), 1, kWaitMs);
+        QCOMPARE(readFile(m_path), QByteArray("zero\none\n"));
+        QVERIFY(!editor->document()->isModified());
+        QCOMPARE(saved.first().first().toString(), m_directory->path());
+    }
+
+    // Save As is how an untitled buffer becomes a file. The tab takes the
+    // new name and path at once, and the text lands in the new file.
+    void saveAsGivesTheDocumentItsNewFile()
+    {
+        m_tabs->newDocument();
+        CodeEditor *editor = m_tabs->currentEditor();
+        editor->insertPlainText(QStringLiteral("note\n"));
+        const QString target = QDir(m_directory->path()).filePath(QStringLiteral("note.md"));
+
+        QSignalSpy saved(m_tabs.get(), &TabWorkspace::fileSaved);
+        m_tabs->saveCurrentTo(target);
+        QCOMPARE(m_tabs->titleFor(editor), QStringLiteral("note.md"));
+        QCOMPARE(editor->filePath(), target);
+        QTRY_COMPARE_WITH_TIMEOUT(saved.size(), 1, kWaitMs);
+        // A document that never had a file is written with CRLF line ends.
+        QCOMPARE(readFile(target), QByteArray("note\r\n"));
+        QVERIFY(!editor->document()->isModified());
+    }
+
+    // A tab with nothing unsaved closes without a question.
+    void aCleanTabClosesAtOnce()
+    {
+        m_tabs->closeTab(m_tabs->currentIndex());
+        QCOMPARE(m_tabs->documentCount(), 0);
+    }
+
+    // Closing a tab with unsaved text asks. Discard closes it and leaves
+    // the file as it was.
+    void discardClosesTheTabAndLeavesTheFile()
+    {
+        m_tabs->currentEditor()->insertPlainText(QStringLiteral("zero\n"));
+        answerNextQuestion(QMessageBox::Discard);
+        m_tabs->closeTab(m_tabs->currentIndex());
+        QCOMPARE(m_tabs->documentCount(), 0);
+        QCOMPARE(readFile(m_path), QByteArray("one\n"));
+    }
+
+    // Cancel keeps the tab and its text.
+    void cancelKeepsTheTab()
+    {
+        m_tabs->currentEditor()->insertPlainText(QStringLiteral("zero\n"));
+        answerNextQuestion(QMessageBox::Cancel);
+        m_tabs->closeTab(m_tabs->currentIndex());
+        QCOMPARE(m_tabs->documentCount(), 1);
+        QVERIFY(m_tabs->currentEditor()->document()->isModified());
+    }
+
+    // Save writes the text and then closes the tab. The tab must not go
+    // before the file holds the text, or a write that fails would take the
+    // only copy with it.
+    void saveWritesTheTextAndThenClosesTheTab()
+    {
+        m_tabs->currentEditor()->insertPlainText(QStringLiteral("zero\n"));
+        answerNextQuestion(QMessageBox::Save);
+        m_tabs->closeTab(m_tabs->currentIndex());
+        QTRY_COMPARE_WITH_TIMEOUT(m_tabs->documentCount(), 0, kWaitMs);
+        QCOMPARE(readFile(m_path), QByteArray("zero\none\n"));
+    }
+
+private:
+    ProcessOrchestrator m_orchestrator;
+    std::unique_ptr<LanguageRegistry> m_registry;
+    Theme m_theme;
+    std::unique_ptr<QTemporaryDir> m_directory;
+    QString m_path;
+    std::unique_ptr<TabWorkspace> m_tabs;
+};
+
+QTEST_MAIN(TabWorkspaceTests)
+
+#include "TabWorkspaceTests.moc"
