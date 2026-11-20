@@ -1,6 +1,6 @@
 # 0013: Source control runs the `git` program, one job per repository at a time
 
-- **Status:** accepted, with an open question
+- **Status:** accepted
 - **Date:** backfilled 2026-11-19 from [git.md](../git.md)
 - **Modules:** `git/`
 
@@ -31,9 +31,11 @@ Everything runs the `git` executable with arguments and no shell; nothing git do
 - A change made by a git run outside the editor shows when the window is next activated, not at once.
 - Line endings are not differences: text is compared after CRLF and LF are made the same.
 
-## Open question
+## A deliberate built-in
 
-The panel, the operations it offers, and the parsers are C++, about 1,700 lines. Under [0001](0001-bodyless-front-end.md) that logic could sit in a script behind a protocol, as completion does. Whether source control is a deliberate built-in, like the terminal, has not been stated. Finding B2, question 2.
+The panel, the operations it offers, and the parsers are C++, about 1,700 lines. Under [0001](0001-bodyless-front-end.md) that logic could sit in a script behind a protocol, as completion does. It does not, by choice (decided 2026-11-19): source control is built into the editor, like the terminal. The logic of version control is already outside the editor, in `git`. A protocol and a shipped script for the panel would be a large piece of work for nothing a user would see.
+
+A new source-control feature is therefore C++ in `git/`. It still runs `git` and reimplements nothing.
 
 ## Sources
 

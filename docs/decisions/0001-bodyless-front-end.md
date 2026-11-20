@@ -27,7 +27,8 @@ CRLF is "bodyless": it provides the front end for IDE functions and a way to con
 - A new IDE function is first a protocol and a panel, then a shipped script. If the logic is being written in C++, that is the signal to stop and ask whether it belongs in a script.
 - Each protocol is a contract that has to be documented and kept stable: [diagnostics.md](../diagnostics.md), [autocomplete.md](../autocomplete.md), [agent.md](../agent.md), [commands.md](../commands.md).
 - Running user-supplied programs needs a trust rule. See [0009](0009-workspace-trust-outside-the-project.md).
-- Some logic is compiled in today. Definition navigation ([0014](0014-navigation-reads-memory-on-hover.md)) and source control ([0013](0013-source-control-runs-git.md)) are the two large cases; the findings (B1, B2) ask whether each is a deliberate exception.
+- Two features are built in on purpose: the terminal and source control ([0013](0013-source-control-runs-git.md)). Each drives a program that is already outside the editor, a shell and `git`.
+- The JavaScript-specific part of definition navigation is compiled in today and is being replaced by a request to the completion script ([0021](0021-definitions-come-from-the-completion-script.md)).
 
 ## Sources
 

@@ -18,26 +18,26 @@ One file per decision: what was decided, why, and what was decided against. The 
 | [0010](0010-syntax-checks-are-a-script.md) | A syntax check is a script that reads the buffer and writes JSON | accepted | `services/` |
 | [0011](0011-completion-is-a-session.md) | Completion is one long-lived script speaking JSON lines; the script speaks LSP | accepted | `services/` |
 | [0012](0012-the-agent-is-an-acp-program.md) | The agent is an external program speaking the Agent Client Protocol | accepted | `agent/` |
-| [0013](0013-source-control-runs-git.md) | Source control runs the `git` program, one job per repository at a time | accepted, open question | `git/` |
-| [0014](0014-navigation-reads-memory-on-hover.md) | Definition navigation is an in-memory index; hover never reads the disk | accepted, open question | `editor/`, `syntax/` |
-| [0015](0015-session-and-single-instance.md) | One instance per user, and unsaved edits survive exit | accepted, rationale incomplete | `app/`, `io/`, `workspace/` |
+| [0013](0013-source-control-runs-git.md) | Source control runs the `git` program, one job per repository at a time, and is built in on purpose | accepted | `git/` |
+| [0014](0014-navigation-reads-memory-on-hover.md) | Definition navigation is an in-memory index; hover never reads the disk | accepted | `editor/`, `syntax/` |
+| [0015](0015-session-and-single-instance.md) | One instance per user, and unsaved edits survive exit | accepted; one window superseded by 0023 | `app/`, `io/`, `workspace/` |
 | [0016](0016-one-folder-per-module.md) | One folder per module, includes point downward, and `MainWindow` holds no feature state | accepted | all |
 | [0017](0017-validate-at-the-boundary.md) | Validate where input enters, and take the happy path after that | accepted | all |
 | [0018](0018-plugins-as-libraries.md) | Plugins will be dynamically linked libraries | proposed | none yet |
 | [0019](0019-a-tab-change-reloads-the-project-only-without-a-folder.md) | A tab change reloads the project only when no folder is scoped | accepted | `app/`, `project/` |
 | [0020](0020-explorer-finds-a-path-by-walking-it.md) | The explorer finds a path by walking it, not by an index | accepted | `explorer/` |
+| [0021](0021-definitions-come-from-the-completion-script.md) | Ctrl+click asks the completion script for a definition | accepted | `services/`, `editor/`, `scripts/` |
+| [0022](0022-save-runs-off-the-ui-thread.md) | A save is written off the UI thread, and the tab stays modified until it lands | accepted | `workspace/`, `agent/`, `app/` |
+| [0023](0023-several-windows.md) | Several independent windows in one process | proposed | `app/`, `io/` |
 
 ## Waiting on an answer
 
-Records 0001 to 0015, 0017, and 0018 were backfilled from documents and comments that already existed. Where those did not give a reason, the record says so instead of supplying one. Records 0016, 0019, and 0020 were made during the November 2026 refactor.
+Records 0001 to 0015, 0017, and 0018 were backfilled from documents and comments that already existed. Where those did not give a reason, the record says so instead of supplying one. Records 0016, 0019, and 0020 were made during the November 2026 refactor, and 0021 to 0023 from the answers to the questions that review raised.
 
 | Record | Question |
 | --- | --- |
-| [0013](0013-source-control-runs-git.md) | Is built-in source control a deliberate exception to the bodyless rule? |
-| [0014](0014-navigation-reads-memory-on-hover.md) | Does the TypeScript, React, and Tailwind navigation logic move behind a script? |
-| [0015](0015-session-and-single-instance.md) | Why one instance per user? Why a 30-second snapshot? |
 | [0018](0018-plugins-as-libraries.md) | What should a plugin be able to do that a script cannot? |
-| [0003](0003-qt-widgets-not-a-browser.md) | What startup time and memory use should the application stay under? |
+| [0021](0021-definitions-come-from-the-completion-script.md) | Does the script route cover the Tailwind and stylesheet links? That decides when the built-in code is removed |
 
 ## Writing a record
 

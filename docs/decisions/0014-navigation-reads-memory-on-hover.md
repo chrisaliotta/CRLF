@@ -1,6 +1,6 @@
 # 0014: Definition navigation is an in-memory index; hover never reads the disk
 
-- **Status:** accepted, with an open question
+- **Status:** accepted
 - **Date:** backfilled 2026-11-19 from [navigation.md](../navigation.md)
 - **Modules:** `editor/SymbolIndex`, `editor/ExternalLookup`, `editor/ImportAliases`, `editor/TailwindNames`, `syntax/SymbolScanner`
 
@@ -32,9 +32,11 @@ Scans run on the pool and fill an index of names and positions kept on the UI th
 - External navigation is TypeScript and JavaScript only.
 - One path breaks the hover rule today: import aliases (`tsconfig`, Vite) are read from disk the first time a name is hovered in each folder. Finding T5.
 
-## Open question
+## The JavaScript-specific code is on its way out
 
-`ExternalLookup`, `ImportAliases`, `TailwindNames`, and the class-attribute handling in `CodeEditor` are about 1,150 lines of TypeScript, React, Tailwind, and Sass knowledge compiled into the editor. A language server answers the same question, and the autocomplete script already runs one. Whether this logic moves behind the completion protocol, stays as a shipped exception to [0001](0001-bodyless-front-end.md), or stays until a script replaces it has not been decided. Finding B1, question 1.
+`ExternalLookup`, `ImportAliases`, `TailwindNames`, and the class-attribute handling in `CodeEditor` are about 1,150 lines of TypeScript, React, Tailwind, and Sass knowledge compiled into the editor. A language server answers the same question, and the autocomplete script already runs one. Decided 2026-11-19: Ctrl+click asks the completion script for a definition, and this code stays only as the fallback until the script covers what it does. [0021](0021-definitions-come-from-the-completion-script.md) has the order, and the condition for removing it.
+
+The index itself, and the hover rule above, stay.
 
 ## Sources
 

@@ -1,6 +1,6 @@
 # 0015: One instance per user, and unsaved edits survive exit
 
-- **Status:** accepted; part of the rationale is not recorded
+- **Status:** accepted; "one window" is superseded by [0023](0023-several-windows.md)
 - **Date:** backfilled 2026-11-19 from the README and code comments
 - **Modules:** `app/SingleInstance`, `io/SessionStore`, `workspace/TabWorkspace`, `app/MainWindow`
 
@@ -22,10 +22,10 @@ Recorded:
 - The file is written with `QSaveFile`, which writes a temporary file and renames it, so a crash during a save cannot corrupt the previous snapshot (comment in `SessionStore::save`).
 - Only modified tabs carry their text; clean tabs reload from disk on restore.
 
-Not recorded, to be confirmed:
+Answered 2026-11-19:
 
-- **Why one instance per user, and not one per folder or several windows?** No document or comment says.
-- **Why 30 seconds?**
+- **One window was not a deliberate choice.** It is how the editor began. Several windows, on different folders and on the same one, are wanted; [0023](0023-several-windows.md) is that decision. One process per user stays, so that a file opened from Explorer reaches the running editor.
+- **30 seconds was a default,** not a measured trade. It can be changed without a new record.
 
 ## Alternatives rejected
 
