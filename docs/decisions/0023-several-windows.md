@@ -1,8 +1,8 @@
 # 0023: Several independent windows in one process
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-11-19
-- **Modules:** `app/`, `io/SessionStore`
+- **Modules:** `app/WindowManager`, `app/MainWindow`, `io/SessionStore`
 
 ## Context
 
@@ -16,7 +16,9 @@ One process holds any number of windows. Each window is independent: its own sco
 - **Per window, kept in the session file:** the scoped folder, the folder Save As opens in, the window's geometry, which panels are showing, and the tabs.
 - **The same file in two windows** has two buffers. A save in one reaches the other through the file watcher: an unmodified tab reloads, and a modified one asks.
 - **A launch from Explorer or the command line** still reaches the running process, and its files open in the window that was last in front.
-- **Closing one window of several** removes it from the session, so it asks about unsaved changes. Closing the last window, or Quit, saves every window to the session and, with Remember Unsaved Edits on, asks nothing.
+- **Closing one window of several** removes it from the session, so it asks about unsaved changes. Closing the last window, or File > Exit, saves every window to the session and, with Remember Unsaved Edits on, asks nothing.
+- **A window opens** from File > New Window (Ctrl+Shift+N), File > Open Folder in New Window, and Open in New Window on a folder in the Explorer.
+- **`WindowManager` owns the windows** and everything shared. A `MainWindow` is given it in its constructor and asks it for the languages, the themes, and the application-wide choices. A change to one of those choices goes to the manager, which keeps it and tells every window.
 
 ## Rationale
 
@@ -35,7 +37,10 @@ One process holds any number of windows. Each window is independent: its own sco
 - Each window has its own orchestrator thread and pool. Two windows on one folder run two autocomplete sessions, two symbol indexes, and two agents with separate conversations. That is memory spent for independence.
 - Trusting a folder in one window reaches another window on the same folder at its next project reload, not at once.
 - A theme chosen in one window applies to all of them.
-- The session file's format changes to a list of windows. A file in the old format is read as one window.
+- The session file's format changes to a list of windows. A file in the old format is read as one window. The scoped folder, the Save As folder, and the panels showing used to be settings; the first window of the first run takes them from there, once.
+- The session file is written whether or not Remember Unsaved Edits is on, because it is where a window's folder and panels are kept. Off, the windows are written without their tabs.
+- The session is not written until every window of the last run has its tabs back. A snapshot taken earlier would replace the file with a part of itself.
+- Exit stops at a window that keeps a tab open: one whose unsaved text the user chose not to discard, or one still writing a file. The windows before it have closed and are in the session.
 
 ## Sources
 

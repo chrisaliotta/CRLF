@@ -20,7 +20,7 @@ Each folder at the repository root is one module. A feature's widgets, its contr
 | `explorer/` | The folder tree and file icons | `ExplorerPanel`, `ExplorerModel`, `FolderWatch`, `FileIconTheme`, `IconThemes`, `TemplateDialog` |
 | `git/` | Source control | `GitTypes`, `GitParse`, `GitDiscovery`, `GitClient`, `SourceControl`, `SourceControlPanel`, `GitController` |
 | `agent/` | The Agent Client Protocol and the Agent panel | `JsonRpc`, `AcpTypes`, `AgentPermissions.h`, `AgentPolicy`, `AgentSession`, `AgentTerminals`, `AgentHost`, `AgentController`, `AgentPanel` |
-| `app/` | The window. It builds every module and connects them | `main.cpp`, `MainWindow`, `ChromeStyle`, `Actions`, `TitleBar`, `SingleInstance`, `OpenWith` |
+| `app/` | The windows. A window builds every module and connects them | `main.cpp`, `WindowManager`, `MainWindow`, `ChromeStyle`, `Actions`, `TitleBar`, `SingleInstance`, `OpenWith` |
 
 `scripts/`, `resources/`, `packaging/`, `tests/`, and `third_party/` are described in the [README](../README.md).
 
@@ -103,6 +103,8 @@ flowchart LR
 `MainWindow` constructs the three, hands each what it needs, and connects signals between features. It holds no feature state. A member added to `MainWindow` that is not a widget, an action, or a controller is in the wrong class. What a controller needs from the window (the `${...}` variables of the document in front, whether a command may start) is given to its constructor as a function.
 
 A feature that shows rows on the Processes page registers its key prefix with `ProcessRouter`, with what Cancel and Reload do, and names its key with a function on its runner (`SyntaxRunner::keyFor`, `CommandRunner::keyFor`, `CompletionSession::key`, `AgentSession::key`). `MainWindow` does not parse keys.
+
+There can be several windows ([decision 0023](decisions/0023-several-windows.md)). `WindowManager` owns them and what they share: the `LanguageRegistry`, the themes, the installed icon themes, the application-wide choices in the settings (theme, line numbers, hex columns, Remember Unsaved Edits), and the `SessionStore` with its snapshot timer. A `MainWindow` owns everything else: its orchestrator, tabs, panels, and controllers. A window never reaches into another window; a choice that applies to all of them goes to the manager, which tells each. A window's folder, geometry, panels, and tabs are a `WindowSession` in the session file, not settings.
 
 The project is the one thing every feature takes part in. `ProjectController` reads the `.crlf` files and announces the result twice: `loaded`, with the settings that only change what is shown, and `executablesChanged`, with what may run. `MainWindow::applyProject` and `applyExecutables` hand each part to its feature.
 

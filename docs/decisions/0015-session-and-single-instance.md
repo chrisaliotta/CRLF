@@ -33,10 +33,10 @@ None recorded.
 
 ## Consequences
 
-- There is one window, so there is one scoped folder, one project, and one agent at a time. [todo.md](../../todo.md) items such as multiple agent chats are constrained by this.
+- There was one window, so one scoped folder, one project, and one agent at a time. Since [0023](0023-several-windows.md) each window has its own.
 - The application folder is not watched for changes, because the session file is rewritten there every 30 seconds ([crlf.md](../crlf.md)).
 - The snapshot is built and written on the UI thread. Finding T4.
-- Turning persistence off restores the save prompts on close and deletes the session file.
+- Turning persistence off restores the save prompts on close. The session file stays and holds each window without its tabs ([0023](0023-several-windows.md)).
 
 ## Sources
 

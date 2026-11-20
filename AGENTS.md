@@ -25,6 +25,7 @@ Then the document for the feature, from [docs/README.md](docs/README.md).
 - Search before writing a helper: `io/PathCompare.h`, `io/NamePattern.h`, `process/UiPost.h`, and the key function on each process runner already exist.
 - Comments say why, in plain sentences. Do not comment what the code plainly does.
 - Do not add a member to `MainWindow` that is not a widget, an action, or a controller.
+- There can be several windows. What every window shares belongs to `WindowManager`; a window does not reach into another window, and per-window state goes in the session file, not the settings.
 
 ## Tests
 
@@ -43,7 +44,7 @@ ctest --test-dir build --output-on-failure
 
 `GitClientTests` needs `git` on `PATH`. `AgentSessionTests` and `ReferenceAgentTests` need `python`. A change is not done until the build succeeds and every suite passes.
 
-`TabWorkspace`, `CodeEditor`, and `MainWindow` have no automated tests. A change to them is checked by running the application, and the summary of the change says what was and was not exercised.
+`CodeEditor`, `MainWindow`, and `WindowManager` have no automated tests, and `TabWorkspaceTests` covers only open, save, and close. A change to them is checked by running the application, and the summary of the change says what was and was not exercised.
 
 ## Keeping the documents true
 

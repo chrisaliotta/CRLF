@@ -28,7 +28,7 @@ One file per decision: what was decided, why, and what was decided against. The 
 | [0020](0020-explorer-finds-a-path-by-walking-it.md) | The explorer finds a path by walking it, not by an index | accepted | `explorer/` |
 | [0021](0021-definitions-come-from-the-completion-script.md) | Ctrl+click asks the completion script for a definition | accepted | `services/`, `editor/`, `scripts/` |
 | [0022](0022-save-runs-off-the-ui-thread.md) | A save is written off the UI thread, and the tab stays modified until it lands | accepted | `workspace/`, `agent/`, `app/` |
-| [0023](0023-several-windows.md) | Several independent windows in one process | proposed | `app/`, `io/` |
+| [0023](0023-several-windows.md) | Several independent windows in one process | accepted | `app/`, `io/` |
 
 ## Waiting on an answer
 

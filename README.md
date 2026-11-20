@@ -24,8 +24,9 @@ custom menu commands that will run scripts or shell commands.
 - Line-number gutter with clickable fold markers. View > Line Numbers hides the numbers and leaves the fold markers. Fold All and Unfold All are on the View menu
 - Status bar with cursor position, language, encoding, and line endings
 - Encoding (UTF-8 and UTF-16, with BOM detection) and CRLF/LF preservation on save
-- One instance per user. Opening a file from Explorer, or passing paths on the command line, forwards them to the window that is already running
-- Session persistence, on by default: unsaved edits, open tabs (including pins), and cursor positions survive restarts and crashes. Snapshots run every 30 seconds and on exit. Toggle it with File > Remember Unsaved Edits
+- One instance per user. Opening a file from Explorer, or passing paths on the command line, forwards them to the window that was last in front
+- Several windows. File > New Window (Ctrl+Shift+N) opens an empty one, and File > Open Folder in New Window, or Open in New Window on a folder in the Explorer, opens one on that folder. Each window has its own folder, tabs, panels, terminal, autocomplete, and agent. The same folder can be open in two windows; a file open in both has a buffer in each, and a save in one reloads the other. The theme, the icon theme, line numbers, and hex columns are the same in every window
+- Session persistence, on by default: every window, with its folder, position, panels, open tabs (including pins), cursor positions, and unsaved edits, survives restarts and crashes. Snapshots run every 30 seconds and on exit. File > Remember Unsaved Edits turns the tabs off; the windows still come back. Closing one window of several does not keep it, so it asks about unsaved changes
 
 ### Explorer
 
