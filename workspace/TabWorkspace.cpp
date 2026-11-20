@@ -99,14 +99,10 @@ TabWorkspace::TabWorkspace(const LanguageRegistry *registry, const Theme *theme,
     connect(bar, &QWidget::customContextMenuRequested, this, &TabWorkspace::showTabMenu);
     m_fileWatcher = new QFileSystemWatcher(this);
     connect(m_fileWatcher, &QFileSystemWatcher::fileChanged, this, [this](const QString &path) {
-        // Replacing a file drops it from the watch. Add it back once it exists.
-        if (QFileInfo::exists(path))
-            m_fileWatcher->addPath(path);
-        QTimer::singleShot(100, this, [this, path] {
-            if (QFileInfo::exists(path))
-                m_fileWatcher->addPath(absolutePath(path));
-            reloadExternal(path);
-        });
+        // A program that replaces the file takes a moment to finish. The
+        // read happens off the UI thread, and the file is watched again
+        // when its text arrives: replacing a file drops it from the watch.
+        QTimer::singleShot(100, this, [this, path] { reloadExternal(path); });
     });
 
     connect(bar, &QTabBar::tabMoved, this, [this](int, int) {
@@ -417,13 +413,10 @@ CodeEditor *TabWorkspace::editorForPath(const QString &path) const
     return qobject_cast<CodeEditor *>(pageForPath(path));
 }
 
-bool TabWorkspace::writeEditor(CodeEditor *editor, const QString &text)
+void TabWorkspace::writeEditor(CodeEditor *editor, const QString &text, SaveDone done)
 {
     editor->applyCommandOutput(text);
-    if (!writePage(editor))
-        return false;
-    emit fileSaved(QFileInfo(m_pages[editor].file.path()).absolutePath());
-    return true;
+    writePage(editor, std::move(done));
 }
 
 void TabWorkspace::goToDiagnostic(const QString &path, quintptr editorId, int line, int column)
@@ -556,9 +549,8 @@ void TabWorkspace::applyCommandOutput(const QString &name, const QString &text)
         emit statusChanged();
 }
 
-bool TabWorkspace::acceptExternalReload(QWidget *page, const QString &path)
+bool TabWorkspace::acceptExternalReload(QWidget *page, const QString &path, const QDateTime &modified)
 {
-    const QDateTime modified = QFileInfo(path).lastModified();
     if (m_declinedReload.contains(path) && m_declinedReload.value(path) == modified)
         return false;
 
@@ -571,7 +563,7 @@ bool TabWorkspace::acceptExternalReload(QWidget *page, const QString &path)
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     m_reloadPrompt.remove(path);
     if (choice != QMessageBox::Yes) {
-        m_declinedReload.insert(path, QFileInfo(path).lastModified());
+        m_declinedReload.insert(path, modified);
         return false;
     }
     m_declinedReload.remove(path);
@@ -595,8 +587,10 @@ void TabWorkspace::reloadExternal(const QString &path)
     QPointer<QWidget> alivePage(page);
     m_orchestrator->submit(QStringLiteral("reload:%1").arg(clean), QStringLiteral("Reload"), title, 0, clean,
                            [alive, alivePage, file, clean, hex] {
-        if (!QFileInfo::exists(clean))
+        const QFileInfo info(clean);
+        if (!info.exists())
             return;
+        const QDateTime modified = info.lastModified();
         DocumentFile probe = file;
         QString text;
         QByteArray bytes;
@@ -604,15 +598,15 @@ void TabWorkspace::reloadExternal(const QString &path)
             bytes = probe.loadBytes();
         else
             text = probe.load();
-        postToUi(alive, [alive, alivePage, probe, clean, hex, text, bytes] {
+        postToUi(alive, [alive, alivePage, probe, clean, hex, text, bytes, modified] {
             if (!alivePage.isNull())
-                alive->applyExternalReload(alivePage, probe, clean, hex, text, bytes);
+                alive->applyExternalReload(alivePage, probe, clean, hex, text, bytes, modified);
         });
     });
 }
 
 void TabWorkspace::applyExternalReload(QWidget *page, const DocumentFile &loaded, const QString &clean, bool hex,
-                                       const QString &text, const QByteArray &bytes)
+                                       const QString &text, const QByteArray &bytes, const QDateTime &modified)
 {
     // The tab may have been closed, or saved under another name, while the
     // file was read.
@@ -621,12 +615,17 @@ void TabWorkspace::applyExternalReload(QWidget *page, const DocumentFile &loaded
     m_fileWatcher->addPath(clean);
     if (m_reloadPrompt.contains(clean))
         return;
+    // The editor's own save. Text typed since then is not a conflict with
+    // the file; it is simply not saved yet.
+    const Page &entry = m_pages[page];
+    if (entry.wrote && entry.written == (hex ? qHash(bytes) : qHash(text)))
+        return;
 
     if (hex) {
         auto *view = static_cast<HexView *>(page);
         if (bytes == view->data())
             return;
-        if (isPageModified(page) && !acceptExternalReload(page, clean))
+        if (isPageModified(page) && !acceptExternalReload(page, clean, modified))
             return;
         m_pages[page].file = loaded;
         const qint64 position = view->cursorOffset();
@@ -636,7 +635,7 @@ void TabWorkspace::applyExternalReload(QWidget *page, const DocumentFile &loaded
         auto *editor = static_cast<CodeEditor *>(page);
         if (text == editor->toPlainText())
             return;
-        if (isPageModified(page) && !acceptExternalReload(page, clean))
+        if (isPageModified(page) && !acceptExternalReload(page, clean, modified))
             return;
         m_pages[page].file = loaded;
         const int position = editor->textCursor().position();
@@ -728,37 +727,102 @@ void TabWorkspace::installTabChrome(QWidget *page)
     updateCloseButtons();
 }
 
-bool TabWorkspace::writePage(QWidget *page)
+void TabWorkspace::writePage(QWidget *page, SaveDone done)
 {
-    const DocumentFile &file = m_pages[page].file;
-    auto *editor = qobject_cast<CodeEditor *>(page);
-    const bool written = editor != nullptr ? file.save(editor->toPlainText())
-                                           : file.saveBytes(static_cast<HexView *>(page)->data());
-    // A file that was not written stays modified, so closing the tab still
-    // asks and the session snapshot still carries the text.
-    if (written)
-        setPageModified(page, false);
-    else
-        emit saveFailed(file.path());
-    return written;
+    Write write;
+    write.page = page;
+    write.file = m_pages[page].file;
+    if (auto *editor = qobject_cast<CodeEditor *>(page)) {
+        write.text = editor->toPlainText();
+        write.revision = editor->documentRevision();
+    } else {
+        write.hex = true;
+        write.bytes = static_cast<HexView *>(page)->data();
+    }
+    if (done)
+        write.done.append(std::move(done));
+
+    const QString key = absolutePath(write.file.path()).toLower();
+    if (!m_writing.contains(key)) {
+        startWrite(key, write);
+        return;
+    }
+    // A write of this file is in flight. This one waits for it, and takes
+    // the place of an older one still waiting: only the newest text needs
+    // to reach the disk, and whoever waited on the older one is answered
+    // with this one.
+    const auto waiting = m_queuedWrites.constFind(key);
+    if (waiting != m_queuedWrites.cend())
+        write.done = waiting->done + write.done;
+    m_queuedWrites.insert(key, write);
 }
 
-bool TabWorkspace::saveCurrent()
+void TabWorkspace::startWrite(const QString &key, const Write &write)
+{
+    m_writing.insert(key);
+    const QString path = write.file.path();
+    QPointer<TabWorkspace> alive(this);
+    m_orchestrator->submit(QStringLiteral("save:%1").arg(path), QStringLiteral("Save"), QFileInfo(path).fileName(), 0,
+                           path, [alive, key, write] {
+        const bool written = write.hex ? write.file.saveBytes(write.bytes) : write.file.save(write.text);
+        postToUi(alive, [alive, key, write, written] { alive->finishWrite(key, write, written); });
+    });
+}
+
+void TabWorkspace::finishWrite(const QString &key, const Write &write, bool written)
+{
+    m_writing.remove(key);
+    const QString path = write.file.path();
+    QWidget *page = write.page;
+    // The tab may have closed, or been saved under another name, while the
+    // file was written.
+    const bool shown = page != nullptr && m_pages.contains(page) && samePath(m_pages[page].file.path(), path);
+    if (written && shown) {
+        // A file that did not exist until now could not be watched before.
+        m_fileWatcher->addPath(absolutePath(path));
+        Page &entry = m_pages[page];
+        entry.wrote = true;
+        entry.written = write.hex ? qHash(write.bytes) : qHash(write.text);
+        // Text typed while the file was written is not in the file, so the
+        // tab stays modified. It stays modified after a failed write too:
+        // closing it still asks, and the session snapshot carries the text.
+        const bool unchanged = write.hex ? static_cast<HexView *>(page)->data() == write.bytes
+                                         : static_cast<CodeEditor *>(page)->documentRevision() == write.revision;
+        if (unchanged)
+            setPageModified(page, false);
+    }
+    if (written)
+        emit fileSaved(QFileInfo(path).absolutePath());
+    else
+        emit saveFailed(path);
+    for (const SaveDone &done : write.done)
+        done(written);
+
+    if (m_queuedWrites.contains(key))
+        startWrite(key, m_queuedWrites.take(key));
+    else if (m_writing.isEmpty())
+        emit writesFinished();
+}
+
+void TabWorkspace::saveCurrent()
 {
     QWidget *page = currentWidget();
-    if (isToolPage(page))
-        return true;
-    if (m_pages[page].file.path().isEmpty())
-        return saveCurrentAs(m_saveDirectory);
-    if (!writePage(page))
-        return false;
-    const QString saved = QFileInfo(m_pages[page].file.path()).absolutePath();
-    m_saveDirectory = saved;
-    emit fileSaved(saved);
+    if (!isToolPage(page) && page != m_newTabPage)
+        saveCurrentPage({});
+}
+
+bool TabWorkspace::saveCurrentPage(SaveDone done)
+{
+    QWidget *page = currentWidget();
+    const QString path = m_pages[page].file.path();
+    if (path.isEmpty())
+        return saveCurrentAs(m_saveDirectory, std::move(done));
+    m_saveDirectory = QFileInfo(path).absolutePath();
+    writePage(page, std::move(done));
     return true;
 }
 
-bool TabWorkspace::saveCurrentAs(const QString &directory)
+bool TabWorkspace::saveCurrentAs(const QString &directory, SaveDone done)
 {
     QWidget *page = currentWidget();
     if (isToolPage(page) || page == m_newTabPage)
@@ -770,83 +834,95 @@ bool TabWorkspace::saveCurrentAs(const QString &directory)
         suggested = QDir(directory).filePath(name);
     }
     const QString path = QFileDialog::getSaveFileName(this, QStringLiteral("Save As"), suggested);
-    return !path.isEmpty() && saveCurrentTo(path);
+    if (path.isEmpty())
+        return false;
+    saveCurrentTo(path, std::move(done));
+    return true;
 }
 
-bool TabWorkspace::saveCurrentTo(const QString &path)
+void TabWorkspace::saveCurrentTo(const QString &path, SaveDone done)
 {
     QWidget *page = currentWidget();
     Page &entry = m_pages[page];
     const QString previous = entry.file.path();
     entry.file.setPath(path);
     unwatchFile(previous);
-    watchFile(path);
     entry.title = entry.file.fileName();
-    const bool written = writePage(page);
     if (auto *editor = qobject_cast<CodeEditor *>(page)) {
         editor->setLanguage(m_registry->definitionForPath(path));
         editor->setFilePath(path);
         applyIndent(editor, path);
     }
-
     setTabToolTip(indexOf(page), path);
     refreshTabTitle(page);
+    m_saveDirectory = QFileInfo(path).absolutePath();
+    writePage(page, std::move(done));
     emit statusChanged();
-    if (!written)
-        return false;
-    const QString saved = QFileInfo(path).absolutePath();
-    m_saveDirectory = saved;
-    emit fileSaved(saved);
-    return true;
 }
 
-void TabWorkspace::closeTabKeepingOne(int index)
-{
-    if (closeTab(index) && documentCount() == 0)
-        newDocument();
-}
-
-bool TabWorkspace::closeTab(int index)
+TabWorkspace::CloseResult TabWorkspace::closeTab(int index, bool keepOne)
 {
     QWidget *page = widget(index);
-    if (page == m_processes) {
-        removeTab(index);
-        m_processes->deleteLater();
-        m_processes = nullptr;
-        emit processesCurrent(false);
-        return true;
-    }
-    if (page == m_diff) {
-        removeTab(index);
-        m_diff->deleteLater();
-        m_diff = nullptr;
-        return true;
-    }
-    if (isPageModified(page)) {
+    if (!isToolPage(page) && isPageModified(page)) {
         setCurrentIndex(index);
         const auto choice = QMessageBox::question(
             this, QCoreApplication::applicationName(),
             QStringLiteral("Save changes to %1?").arg(m_pages[page].title),
             QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
         if (choice == QMessageBox::Cancel)
-            return false;
-        if (choice == QMessageBox::Save && !saveCurrent())
-            return false;
+            return CloseResult::Kept;
+        if (choice == QMessageBox::Save) {
+            // The tab goes once the file holds its text. A write that fails,
+            // or text typed while it ran, leaves the tab where it is.
+            QPointer<QWidget> alive(page);
+            const bool saving = saveCurrentPage([this, alive, keepOne](bool written) {
+                if (written && !alive.isNull() && m_pages.contains(alive) && !isPageModified(alive))
+                    removePage(alive, keepOne);
+            });
+            return saving ? CloseResult::Saving : CloseResult::Kept;
+        }
     }
-    const QString closed = m_pages[page].file.path();
-    if (auto *editor = qobject_cast<CodeEditor *>(page)) {
-        editor->setSyntaxEnabled(false);
-        emit editorClosed(quintptr(editor));
+    removePage(page, keepOne);
+    return CloseResult::Closed;
+}
+
+TabWorkspace::CloseResult TabWorkspace::closeAllDocuments()
+{
+    CloseResult result = CloseResult::Closed;
+    for (int index = documentCount() - 1; index >= 0; --index) {
+        const CloseResult closed = closeTab(index);
+        if (closed == CloseResult::Kept)
+            return CloseResult::Kept;
+        if (closed == CloseResult::Saving)
+            result = CloseResult::Saving;
     }
-    removeTab(index);
-    m_pages.remove(page);
-    forgetCommandPage(page);
-    if (m_pages.isEmpty())
-        m_untitledCount = 0;
-    unwatchFile(closed);
+    return result;
+}
+
+void TabWorkspace::removePage(QWidget *page, bool keepOne)
+{
+    removeTab(indexOf(page));
+    if (page == m_processes) {
+        m_processes = nullptr;
+        emit processesCurrent(false);
+    } else if (page == m_diff) {
+        m_diff = nullptr;
+    } else {
+        const QString closed = m_pages[page].file.path();
+        if (auto *editor = qobject_cast<CodeEditor *>(page)) {
+            editor->setSyntaxEnabled(false);
+            emit editorClosed(quintptr(editor));
+        }
+        m_pages.remove(page);
+        forgetCommandPage(page);
+        if (m_pages.isEmpty())
+            m_untitledCount = 0;
+        unwatchFile(closed);
+        orderPinnedTabs();
+    }
     page->deleteLater();
-    orderPinnedTabs();
-    return true;
+    if (keepOne && documentCount() == 0)
+        newDocument();
 }
 
 void TabWorkspace::setCurrentHexMode(bool hex)
@@ -854,33 +930,57 @@ void TabWorkspace::setCurrentHexMode(bool hex)
     QWidget *page = currentWidget();
     if (isToolPage(page) || page == m_newTabPage)
         return;
-    const int index = currentIndex();
-    const bool modified = isPageModified(page);
-    Page entry = m_pages.take(page);
-    forgetCommandPage(page);
+    DocumentFile file = m_pages[page].file;
+    if (!hex) {
+        const QString text = file.decode(static_cast<HexView *>(page)->data());
+        replacePage(page, createEditor(file, text, m_pages[page].title), file);
+        return;
+    }
+    // An edited or untitled buffer is shown as the bytes Save would write.
+    auto *editor = static_cast<CodeEditor *>(page);
+    if (isPageModified(page) || file.path().isEmpty()) {
+        replacePage(page, createHexView(file.encode(editor->toPlainText())), file);
+        return;
+    }
+    // A clean file is shown as the bytes it holds, read off the UI thread.
+    QPointer<TabWorkspace> alive(this);
+    QPointer<QWidget> alivePage(page);
+    m_orchestrator->submit(QStringLiteral("hex:%1").arg(file.path()), QStringLiteral("Read bytes"), ownerFor(page), 0,
+                           file.path(), [alive, alivePage, file] {
+        const QByteArray bytes = file.loadBytes();
+        postToUi(alive, [alive, alivePage, bytes] {
+            // The tab may have closed, or been edited, while the file was read.
+            if (alivePage.isNull() || !alive->m_pages.contains(alivePage))
+                return;
+            const DocumentFile current = alive->m_pages[alivePage].file;
+            auto *editor = static_cast<CodeEditor *>(alivePage.data());
+            const QByteArray shown = isPageModified(alivePage) ? current.encode(editor->toPlainText()) : bytes;
+            alive->replacePage(alivePage, alive->createHexView(shown), current);
+        });
+    });
+}
 
-    QWidget *replacement = nullptr;
-    if (hex) {
-        auto *editor = static_cast<CodeEditor *>(page);
+void TabWorkspace::replacePage(QWidget *page, QWidget *replacement, const DocumentFile &file)
+{
+    const int index = indexOf(page);
+    QWidget *front = currentWidget();
+    const bool modified = isPageModified(page);
+    const Page entry = m_pages.take(page);
+    forgetCommandPage(page);
+    if (auto *editor = qobject_cast<CodeEditor *>(page)) {
         editor->setSyntaxEnabled(false);
         emit editorClosed(quintptr(editor));
-        const QByteArray bytes = !modified && !entry.file.path().isEmpty()
-                                     ? entry.file.loadBytes()
-                                     : entry.file.encode(editor->toPlainText());
-        replacement = createHexView(bytes);
-    } else {
-        auto *view = static_cast<HexView *>(page);
-        const QString text = entry.file.decode(view->data());
-        replacement = createEditor(entry.file, text, entry.title);
     }
-
     removeTab(index);
     page->deleteLater();
-    insertPage(index, replacement, entry.file, entry.title);
+    insertPage(index, replacement, file, entry.title);
     m_pages[replacement].pinned = entry.pinned;
     refreshTabTitle(replacement);
     orderPinnedTabs();
     setPageModified(replacement, modified);
+    // Another tab may have come to the front while the bytes were read.
+    if (front != page)
+        setCurrentWidget(front);
 }
 
 Session TabWorkspace::captureSession() const
@@ -1162,9 +1262,7 @@ void TabWorkspace::closeUnpinned(int clicked, bool others, bool toTheRight)
             continue;
         if (toTheRight && i <= clicked)
             continue;
-        if (!closeTab(i))
+        if (closeTab(i, true) == CloseResult::Kept)
             return;
     }
-    if (documentCount() == 0)
-        newDocument();
 }

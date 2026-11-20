@@ -12,6 +12,7 @@
 #include <QColor>
 #include <QDateTime>
 #include <QHash>
+#include <QPointer>
 #include <QSet>
 #include <QSharedPointer>
 #include <QTabWidget>
@@ -54,22 +55,39 @@ public:
     // work done for it.
     QString ownerFor(QWidget *page) const;
 
+    // Runs on the UI thread when a save has finished, with whether the file
+    // was written.
+    using SaveDone = std::function<void(bool written)>;
+    // What closing a tab came to. Saving: its text is being written, and the
+    // tab closes when the file holds it. Kept: the user cancelled.
+    enum class CloseResult { Closed, Saving, Kept };
+
     void newDocument();
     // Focuses the existing tab when the file is already open.
     void openFile(const QString &path);
     // Points tabs at a renamed/moved file, or at files inside a moved folder.
     void retargetPath(const QString &from, const QString &to);
-    bool saveCurrent();
+    // A save takes the text now and writes it off the UI thread. The tab
+    // stays modified until the file holds that text, and is marked saved
+    // then only if it was not edited meanwhile. fileSaved or saveFailed
+    // follows. See docs/decisions/0022-save-runs-off-the-ui-thread.md.
+    void saveCurrent();
     // `directory` is where the dialog opens. An existing document keeps its
     // file name, but the dialog does not start in that file's old folder.
-    bool saveCurrentAs(const QString &directory);
+    // False when the dialog was cancelled, and nothing is written.
+    bool saveCurrentAs(const QString &directory, SaveDone done = {});
     // Gives the current document `path` and writes it there: what Save As
     // does once the dialog has answered.
-    bool saveCurrentTo(const QString &path);
-    // Returns false when the user cancels the unsaved-changes prompt.
-    bool closeTab(int index);
-    // Closes the tab and, when it was the last document, opens an untitled one.
-    void closeTabKeepingOne(int index);
+    void saveCurrentTo(const QString &path, SaveDone done = {});
+    // Asks first when the tab has unsaved text. `keepOne` opens an untitled
+    // document when the last one closes.
+    CloseResult closeTab(int index, bool keepOne = false);
+    void closeTabKeepingOne(int index) { closeTab(index, true); }
+    // Closes every document, asking about each one with unsaved text. Kept
+    // as soon as one question is cancelled; the tabs before it are closed.
+    CloseResult closeAllDocuments();
+    // A save has not finished yet. writesFinished follows the last one.
+    bool writing() const { return !m_writing.isEmpty(); }
 
     // Swaps the current tab between the text editor and the hex editor.
     // Clean files reopen from their exact bytes; edited or untitled buffers
@@ -123,9 +141,8 @@ public:
     // The text editor open on `path`, or null.
     CodeEditor *editorForPath(const QString &path) const;
     QList<CodeEditor *> editors() const;
-    // Replaces the editor's text as one undo step and saves the file. False
-    // when the file could not be written; the text is replaced either way.
-    bool writeEditor(CodeEditor *editor, const QString &text);
+    // Replaces the editor's text as one undo step and saves the file.
+    void writeEditor(CodeEditor *editor, const QString &text, SaveDone done);
     // Focuses the open document and moves its cursor. A path that is not open
     // is left alone; check rows belong to documents that are still open.
     void goToDiagnostic(const QString &path, quintptr editorId, int line, int column);
@@ -148,6 +165,8 @@ signals:
     void fileSaved(const QString &directory);
     // The file could not be written. The tab stays modified.
     void saveFailed(const QString &path);
+    // No save is in flight any more.
+    void writesFinished();
     // A definition was opened in a file other than the one that was current.
     void fileRevealed(const QString &path);
     void syntaxRequested(CodeEditor *editor);
@@ -170,6 +189,23 @@ private:
         QLabel *titleLabel = nullptr;
         QToolButton *closeButton = nullptr;
         bool pinned = false;
+        // What the editor itself last wrote to the file, as a hash of that
+        // text or those bytes. The file watcher reports the editor's own
+        // write like any other, and this is how it is told apart.
+        bool wrote = false;
+        size_t written = 0;
+    };
+
+    // One save: what to write, taken on the UI thread, and who is waiting.
+    struct Write {
+        QPointer<QWidget> page;
+        DocumentFile file;
+        bool hex = false;
+        QString text;
+        QByteArray bytes;
+        // The document's revision when the text was taken.
+        int revision = 0;
+        QList<SaveDone> done;
     };
 
     void insertToolPage(QWidget *page, const QString &title);
@@ -182,7 +218,7 @@ private:
     CodeEditor *createEditor(const DocumentFile &file, const QString &text, const QString &title,
                              const LanguageDefinition *language = nullptr);
     void applyExternalReload(QWidget *page, const DocumentFile &loaded, const QString &clean, bool hex,
-                             const QString &text, const QByteArray &bytes);
+                             const QString &text, const QByteArray &bytes, const QDateTime &modified);
     void applyRestoredSession(const QList<SessionTab> &tabs, const QList<DocumentFile> &files,
                               const QStringList &texts, const QList<QByteArray> &bytes,
                               int activeIndex);
@@ -192,13 +228,24 @@ private:
     void watchFile(const QString &path);
     void unwatchFile(const QString &path);
     void forgetCommandPage(QWidget *page);
-    // False when the user keeps unsaved edits.
-    bool acceptExternalReload(QWidget *page, const QString &path);
+    // False when the user keeps unsaved edits. `modified` is the file's time
+    // on disk, read with its text.
+    bool acceptExternalReload(QWidget *page, const QString &path, const QDateTime &modified);
     void reloadExternal(const QString &path);
     CodeEditor *addEditor(const DocumentFile &file, const QString &text, const QString &title,
                           const LanguageDefinition *language = nullptr);
-    // False when the file could not be written.
-    bool writePage(QWidget *page);
+    // Saves the current document, asking for a file first when it has none.
+    // False when that dialog was cancelled.
+    bool saveCurrentPage(SaveDone done);
+    // Takes the page's text and queues its write. Two saves of one file are
+    // written one after the other, and only the newest of those waiting.
+    void writePage(QWidget *page, SaveDone done = {});
+    void startWrite(const QString &key, const Write &write);
+    void finishWrite(const QString &key, const Write &write, bool written);
+    // Takes the tab away without asking.
+    void removePage(QWidget *page, bool keepOne);
+    // Puts `replacement` where `page` is, for the switch between text and hex.
+    void replacePage(QWidget *page, QWidget *replacement, const DocumentFile &file);
     // Replaces the style-drawn close button so the spacing around it can be
     // controlled; Qt ignores stylesheet margins on QTabBar::close-button.
     void installTabChrome(QWidget *page);
@@ -242,6 +289,10 @@ private:
     // Disk time of a change the user chose not to load. A later write, with
     // a newer time, asks again.
     QHash<QString, QDateTime> m_declinedReload;
+    // Files with a write in flight, by lower-case path, and the newest save
+    // waiting behind each.
+    QSet<QString> m_writing;
+    QHash<QString, Write> m_queuedWrites;
     IndentSettings m_indent;
     bool m_syntaxEnabled = false;
     bool m_completion = false;

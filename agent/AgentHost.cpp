@@ -169,7 +169,7 @@ void AgentHost::applyWrite(const AgentRequest &request, const QString &path, con
             reject(id, RpcCode::Internal, QStringLiteral("%1 could not be written").arg(path));
     };
     if (CodeEditor *editor = m_tabs->editorForPath(path)) {
-        answer(m_tabs->writeEditor(editor, text));
+        m_tabs->writeEditor(editor, text, answer);
         return;
     }
     QPointer<AgentHost> alive(this);

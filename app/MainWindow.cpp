@@ -1112,11 +1112,19 @@ void MainWindow::closeEvent(QCloseEvent *event)
         m_sessionStore.save(m_tabs->captureSession());
     } else {
         m_sessionStore.clear();
-        while (m_tabs->documentCount() > 0) {
-            if (!m_tabs->closeTab(0)) {
-                event->ignore();
-                return;
-            }
+        const TabWorkspace::CloseResult closed = m_tabs->closeAllDocuments();
+        // A document whose Save was chosen closes when its file is written.
+        // The window closes after the last of them; one that could not be
+        // written keeps its tab, and the window stays.
+        if (closed == TabWorkspace::CloseResult::Saving) {
+            connect(m_tabs, &TabWorkspace::writesFinished, this, [this] {
+                if (m_tabs->documentCount() == 0)
+                    close();
+            }, Qt::SingleShotConnection);
+        }
+        if (closed != TabWorkspace::CloseResult::Closed) {
+            event->ignore();
+            return;
         }
     }
     m_bottom->closeSessions();

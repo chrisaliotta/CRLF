@@ -2,11 +2,15 @@
 // file opens once, Save puts the editor's text on disk and only then takes
 // the modified mark off, Save As moves the document to its new file, and
 // closing a tab with unsaved text asks first and does what was answered.
-// These are the paths a user's work can be lost on, so they are pinned with
-// a real folder and the real widgets. The window is not shown; the suite
-// runs on Qt's offscreen platform. See docs/decisions/0022-save-runs-off-the-ui-thread.md.
+// A save is written off the UI thread, so the suite also confirms what that
+// must not cost: a write that fails, or text typed while a write is running,
+// leaves the tab modified, and saves of one file land in order. These are
+// the paths a user's work can be lost on, so they are pinned with a real
+// folder and the real widgets. The window is not shown; the suite runs on
+// Qt's offscreen platform. See docs/decisions/0022-save-runs-off-the-ui-thread.md.
 
 #include "editor/CodeEditor.h"
+#include "hex/HexView.h"
 #include "io/ProgramPaths.h"
 #include "process/ProcessOrchestrator.h"
 #include "syntax/LanguageRegistry.h"
@@ -179,6 +183,84 @@ private slots:
         m_tabs->closeTab(m_tabs->currentIndex());
         QTRY_COMPARE_WITH_TIMEOUT(m_tabs->documentCount(), 0, kWaitMs);
         QCOMPARE(readFile(m_path), QByteArray("zero\none\n"));
+    }
+
+    // A file that cannot be written, here because its folder does not
+    // exist, is reported, and the tab keeps its mark. Closing it would then
+    // still ask, and the session snapshot would still carry the text.
+    void aFailedSaveLeavesTheTabModified()
+    {
+        m_tabs->newDocument();
+        CodeEditor *editor = m_tabs->currentEditor();
+        editor->insertPlainText(QStringLiteral("note\n"));
+
+        QSignalSpy failed(m_tabs.get(), &TabWorkspace::saveFailed);
+        QSignalSpy saved(m_tabs.get(), &TabWorkspace::fileSaved);
+        m_tabs->saveCurrentTo(QDir(m_directory->path()).filePath(QStringLiteral("missing/note.md")));
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, kWaitMs);
+        QCOMPARE(saved.size(), 0);
+        QVERIFY(editor->document()->isModified());
+    }
+
+    // Save returns before the file is written, so the user can keep
+    // typing. What was typed after Save is not in the file, and the tab
+    // must go on saying so. The file changing on disk is the editor's own
+    // doing, so it must not be offered as a change to reload either: that
+    // question would invite the user to throw the new text away.
+    void textTypedDuringASaveIsStillUnsaved()
+    {
+        CodeEditor *editor = m_tabs->currentEditor();
+        editor->insertPlainText(QStringLiteral("zero\n"));
+        QSignalSpy saved(m_tabs.get(), &TabWorkspace::fileSaved);
+        m_tabs->saveCurrent();
+        editor->insertPlainText(QStringLiteral("more\n"));
+
+        QTRY_COMPARE_WITH_TIMEOUT(saved.size(), 1, kWaitMs);
+        QCOMPARE(readFile(m_path), QByteArray("zero\none\n"));
+        QVERIFY(editor->document()->isModified());
+
+        // Long enough for the file watcher to report the write and for the
+        // file to be read back.
+        bool asked = false;
+        QTimer watch;
+        connect(&watch, &QTimer::timeout, this, [&asked] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                asked = true;
+                box->reject();
+            }
+        });
+        watch.start(20);
+        QTest::qWait(600);
+        QVERIFY(!asked);
+        QCOMPARE(editor->toPlainText(), QStringLiteral("zero\nmore\none\n"));
+    }
+
+    // Two saves in quick succession must leave the newer text in the file.
+    // Written side by side they could land in either order.
+    void savesOfOneFileLandInOrder()
+    {
+        CodeEditor *editor = m_tabs->currentEditor();
+        QSignalSpy saved(m_tabs.get(), &TabWorkspace::fileSaved);
+        editor->insertPlainText(QStringLiteral("zero\n"));
+        m_tabs->saveCurrent();
+        editor->insertPlainText(QStringLiteral("more\n"));
+        m_tabs->saveCurrent();
+
+        QTRY_COMPARE_WITH_TIMEOUT(saved.size(), 2, kWaitMs);
+        QCOMPARE(readFile(m_path), QByteArray("zero\nmore\none\n"));
+        QVERIFY(!editor->document()->isModified());
+        QVERIFY(!m_tabs->writing());
+    }
+
+    // The hex view of a saved file shows the bytes the file holds, which
+    // are read off the UI thread, in the tab the text was in.
+    void aCleanFileShowsItsBytesInHex()
+    {
+        m_tabs->setCurrentHexMode(true);
+        QTRY_VERIFY_WITH_TIMEOUT(m_tabs->currentHexView() != nullptr, kWaitMs);
+        QCOMPARE(m_tabs->currentHexView()->data(), QByteArray("one\n"));
+        QCOMPARE(m_tabs->documentCount(), 1);
+        QCOMPARE(m_tabs->fileFor(m_tabs->currentWidget()).path(), m_path);
     }
 
 private:
