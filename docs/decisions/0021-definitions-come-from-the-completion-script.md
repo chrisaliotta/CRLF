@@ -6,7 +6,7 @@
 
 ## Context
 
-Definition navigation is the largest piece of feature logic compiled into the editor. The index of project names is driven by language JSON, which fits the project's rules. Around it sit about 1,150 lines of C++ that know one ecosystem: `package.json` exports, `@types`, pnpm layouts, `tsconfig` paths, Vite aliases, Tailwind classes, Sass variables. A language server answers "where is this defined" for any language it serves, and `scripts/autocomplete.py` already runs one per language for completion.
+Definition navigation is the largest piece of feature logic compiled into the editor. The index of project names is driven by language JSON, which fits the project's rules. Around it sit about 1,150 lines of C++ that know one ecosystem: `package.json` exports, `@types`, pnpm layouts, `tsconfig` paths, Vite aliases, Tailwind classes, Sass variables. A language server answers "where is this defined" for any language it serves, and `scripts/autocomplete.py` already runs one for completion in C, C++, and C#.
 
 ## Decision
 
@@ -37,7 +37,8 @@ The built-in JavaScript-specific code (`ExternalLookup`, `ImportAliases`, `Tailw
 
 - A name only the language server knows is not underlined on hover. Ctrl+click on it still asks the script and opens the answer. Underlining from the server would need a cache of its answers; that is not built.
 - A reply is matched by id and document revision, like a completion, and dropped when a newer click or an edit has overtaken it.
-- Before the built-in code is deleted: confirm that a Tailwind language server in the script's provider list resolves class names to theme variables, and that stylesheet names (classes, ids, Sass variables and mixins) resolve through a CSS server. If they do not, that part stays or the link is dropped; either is a new record.
+- The shipped script has no provider for TypeScript, JavaScript, or stylesheets. Until it has, a click in those files goes to the built-in lookup, exactly as before, and the new request serves C, C++, and C#.
+- Before the built-in code is deleted: add those providers to the script, then confirm that a Tailwind language server resolves class names to theme variables, and that stylesheet names (classes, ids, Sass variables and mixins) resolve through a CSS server. If they do not, that part stays or the link is dropped; either is a new record.
 - Finding T5 (import aliases read on the UI thread at first hover) goes away with `ImportAliases`.
 
 ## Sources

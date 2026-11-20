@@ -183,6 +183,8 @@ The prefix table lives in C++ (`TailwindNames.cpp`), not JSON, because it descri
 
 ### Hover marks, click resolves
 
+A click on an external link asks the completion script first, when a session serves the file, and the lookup described below runs when the script has no answer. A click on a name with no link at all asks the script too. See [autocomplete.md](autocomplete.md#definitions) and [decision 0021](decisions/0021-definitions-come-from-the-completion-script.md).
+
 Hover produces a `SymbolLocation` with `external = true` and `line = 0`. It costs no disk access. `ExternalKind` says how the click resolves it:
 
 - **Package:** a name imported from a package, or a member of a default or `* as` import (`React.FC`, `z.infer`). `wholeModule` opens the package entry for the namespace name itself.

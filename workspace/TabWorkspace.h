@@ -149,6 +149,9 @@ public:
     // Focuses `editorId`, or the tab on `path`, or opens `path`, and moves to
     // the 1-based line and column.
     void revealDefinition(const QString &path, quintptr editorId, int line, int column);
+    // Looks an external link up under node_modules on a worker, and opens
+    // what it finds. A newer click wins.
+    void openExternal(CodeEditor *editor, const SymbolLocation &target);
     // The editor a command's output will replace. Cleared in the hex view.
     void rememberCommandEditor(const QString &name);
     void applyCommandOutput(const QString &name, const QString &text);
@@ -173,6 +176,11 @@ signals:
     void completionRequested(CodeEditor *editor, const QString &trigger);
     void signatureRequested(CodeEditor *editor);
     void documentationRequested(CodeEditor *editor, const CompletionItem &item);
+    // Ctrl+click on a name at this 1-based position that the editor's own
+    // index does not resolve to a project file. `fallback` is the external
+    // link found there, or a location with `external` false when there is
+    // none. See docs/decisions/0021-definitions-come-from-the-completion-script.md.
+    void definitionRequested(CodeEditor *editor, int line, int column, const SymbolLocation &fallback);
     void editorClosed(quintptr editorId);
     // A text editor was created for a document, including a hex page turned back into text.
     void editorOpened(CodeEditor *editor);
@@ -258,8 +266,6 @@ private:
     // `others` keeps `clicked`. `toTheRight` keeps `clicked` and everything
     // before it. Pinned tabs stay open either way.
     void closeUnpinned(int clicked, bool others, bool toTheRight);
-    // Looks the target up under node_modules on a worker. A newer click wins.
-    void revealExternal(CodeEditor *editor, const SymbolLocation &target);
 
     const LanguageRegistry *m_registry;
     SymbolIndex *m_symbols = nullptr;

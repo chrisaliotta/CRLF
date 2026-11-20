@@ -1,11 +1,13 @@
 #pragma once
 
 #include "editor/CompletionItem.h"
+#include "editor/SymbolLocation.h"
 #include "process/CommandVariables.h"
 #include "project/ProjectCommands.h"
 
 #include <QHash>
 #include <QObject>
+#include <QPointer>
 
 #include <functional>
 
@@ -58,12 +60,21 @@ private:
     // missing, are not asked about.
     bool serves(const CodeEditor *editor) const;
     // Queues one request of `kind` for the editor: its path, caret, revision,
-    // and, for every kind but resolve, its buffer.
+    // and, for every kind but resolve, its buffer. A `line` asks about that
+    // position instead of the caret's.
     void send(CodeEditor *editor, const QString &kind, int id, const QString &trigger = QString(),
-              const QString &data = QString());
+              const QString &data = QString(), int line = 0, int column = 0);
     void askCompletion(CodeEditor *editor, const QString &trigger);
     void askSignature(CodeEditor *editor);
     void askDocumentation(CodeEditor *editor, const CompletionItem &item);
+    // Ctrl+click on a name the editor's own index does not resolve. The
+    // script is asked when it serves the file. `fallback` is the external
+    // link the editor found there, if any, and is looked up the built-in way
+    // when the script has no answer.
+    void askDefinition(CodeEditor *editor, int line, int column, const SymbolLocation &fallback);
+    void applyDefinition(int id, const QString &path, int line, int column);
+    // Runs the built-in lookup for the click still waiting, and forgets it.
+    void fallBack();
     void applyCompletion(int id, int revision, const QList<CompletionItem> &items, bool incomplete);
     void applyResolved(int id, const QString &data, const QString &detail, const QString &documentation);
     void applySignature(int id, int revision, const QList<SignatureHint> &signatures, int active);
@@ -87,6 +98,11 @@ private:
     int m_signatureId = 0;
     int m_resolveId = 0;
     QString m_resolveData;
+    int m_definitionId = 0;
+    // The click whose definition the script has been asked for.
+    bool m_definitionPending = false;
+    QPointer<CodeEditor> m_definitionEditor;
+    SymbolLocation m_definitionFallback;
     // What the session last said about each file, by editor path. Emptied
     // when the session starts again.
     QHash<QString, CompletionFileState> m_fileStates;

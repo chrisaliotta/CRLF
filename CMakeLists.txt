@@ -348,6 +348,18 @@ if(CRLF_BUILD_TESTS)
     add_dependencies(TabWorkspaceTests ${PROJECT_NAME})
     set_tests_properties(TabWorkspaceTests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # A definition request through a real child process,
+    # tests/fake_completion_script.py, so it needs python on PATH.
+    crlf_test(CompletionSessionTests crlf_process)
+    target_sources(CompletionSessionTests PRIVATE services/CompletionSession.h services/CompletionSession.cpp)
+    target_compile_definitions(CompletionSessionTests PRIVATE
+        FAKE_COMPLETION_SCRIPT="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_completion_script.py")
+
+    # The completion script's definition request against
+    # tests/fake_language_server.py. Needs python on PATH.
+    add_test(NAME AutocompleteScriptTests
+        COMMAND python "${CMAKE_CURRENT_SOURCE_DIR}/tests/autocomplete_tests.py")
+
     # The reference agent against scripted providers. Needs python on PATH.
     add_test(NAME ReferenceAgentTests
         COMMAND python "${CMAKE_CURRENT_SOURCE_DIR}/tests/reference_agent_tests.py")

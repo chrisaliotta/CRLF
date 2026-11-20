@@ -1041,14 +1041,23 @@ void CodeEditor::keyReleaseEvent(QKeyEvent *event)
 void CodeEditor::mousePressEvent(QMouseEvent *event)
 {
     if (event->button() == Qt::LeftButton && event->modifiers().testFlag(Qt::ControlModifier)) {
-        updateSymbolLink(event->position().toPoint());
+        const QPoint pos = event->position().toPoint();
+        updateSymbolLink(pos);
+        const QTextCursor at = cursorForPosition(pos);
+        const int line = at.blockNumber() + 1;
+        const int column = at.positionInBlock() + 1;
         if (m_linkActive) {
             if (m_link.external)
-                emit externalActivated(m_link);
+                emit definitionRequested(line, column, m_link);
             else
                 emit definitionActivated(m_link.path, m_link.editorId, m_link.line, m_link.column);
             return;
         }
+        // No link: the index does not know this name. The completion script
+        // may, so it is asked, and the click still places the caret.
+        const QChar under = document()->characterAt(at.position());
+        if (m_completion && (under.isLetterOrNumber() || under == QLatin1Char('_')))
+            emit definitionRequested(line, column, SymbolLocation());
     }
     QPlainTextEdit::mousePressEvent(event);
 }

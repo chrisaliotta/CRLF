@@ -118,6 +118,16 @@ The popup is a `QListView` over a model, with one row height for every row, so t
 
 A signature request sets `"kind": "signature"`. The reply is `signatures`, each with `label`, `parameters`, and `active`. Every overload is included. The editor draws one of them above the caret on the theme's completion panel (`completionBackground`, `completionForeground`, `completionBorder`) and colors `parameters[active]` with `completionActive`. When there is more than one, the hint starts with the count, `2 of 5`. Ctrl+Up and Ctrl+Down move through the overloads. They do not move the caret or the completion list. A theme that omits those keys gets a panel that stays readable on its editor background. An empty `signatures` array hides the hint. The completion list uses the same panel colors.
 
+## Definitions
+
+Ctrl+click on a name the editor's own index does not resolve to a project file sends `"kind": "definition"`, with the path, the buffer, and the `line` and `column` that were clicked. The script asks the server (`textDocument/definition`) and replies with `"kind": "definition"`, the request's `id`, and `path`, `line`, and `column`, counted from 1. A server may answer with one location, several, or links; the first is used, at the name inside the target. `path` is the server's own spelling: a Windows path with forward slashes, or a Linux path when the session runs inside a WSL distro, which `CompletionSession` turns back into the editor's path.
+
+A reply with no `path` means the script has no answer: the server found nothing, the file has no server, or the server is not installed. The script always replies, because the missing `path` is what sends the editor to its built-in lookup. `CompletionController` also falls back when the session is off or stops while a click is waiting. The order, and why, is in [decision 0021](decisions/0021-definitions-come-from-the-completion-script.md); the built-in lookup is in [navigation.md](navigation.md).
+
+Hover never asks the script. A name only the server knows is not underlined, and Ctrl+click on it still opens the answer.
+
+The shipped script serves C, C++, and C#. A TypeScript or stylesheet file has no provider in it yet, so its Ctrl+click still goes to the built-in lookup.
+
 ## The script
 
 `scripts/autocomplete.sh` execs `python3` on `scripts/autocomplete.py`.
@@ -132,7 +142,7 @@ A `.cs` file that belongs to no project uses one shared server with no solution.
 
 **One worker per server.** Every server (`clangd`, each C# project, the loose files) has a queue and a thread, so a project that is loading does not hold up a loose file or a C++ file. Output from those threads goes through one lock, so lines are never interleaved.
 
-**Only the newest request is answered.** Typing while a server is loading queues a request per keystroke. Before it works, a worker takes everything waiting and keeps the newest `completion`, the newest `signature`, the newest `resolve`, and the newest `open` of each file. The others get no reply; the editor would drop them anyway, since their ids are older. The request kept carries the full buffer, so the server's copy of the document stays current. The log says how many were skipped.
+**Only the newest request is answered.** Typing while a server is loading queues a request per keystroke. Before it works, a worker takes everything waiting and keeps the newest `completion`, the newest `signature`, the newest `definition`, the newest `resolve`, and the newest `open` of each file. The others get no reply; the editor would drop them anyway, since their ids are older. The request kept carries the full buffer, so the server's copy of the document stays current. The log says how many were skipped.
 
 **An empty or failed first answer is asked again.** Within a server's first 60 seconds, a completion that comes back empty or throws is asked again after a second, up to 3 times. A signature is asked again only when it throws. A completion after a space is not asked again, because a space is answered with nothing most of the time. A newer request in that worker's queue ends the wait. After the retries the reply is an empty item list or an empty signature list, and the exception stays in the log.
 

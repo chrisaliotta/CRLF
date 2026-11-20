@@ -16,7 +16,7 @@ class ProcessOrchestrator;
 // One line to the completion script. See docs/autocomplete.md.
 struct CompletionRequest
 {
-    // "completion", "signature", "open", or "resolve".
+    // "completion", "signature", "definition", "open", or "resolve".
     QString kind;
     int id = 0;
     int revision = 0;
@@ -63,12 +63,18 @@ signals:
     void completed(int id, int revision, const QList<CompletionItem> &items, bool incomplete);
     void resolved(int id, const QString &data, const QString &detail, const QString &documentation);
     void signatureReady(int id, int revision, const QList<SignatureHint> &signatures, int active);
+    // Where the name asked about is defined, 1-based. `path` is an editor
+    // path, and is empty when the script has no answer.
+    void definitionReady(int id, const QString &path, int line, int column);
     // `path` is the path the request carried, not the one the script saw.
     void fileStateChanged(const QString &path, const CompletionFileState &state);
     void failed(const QString &message);
 
 private:
     void write(const CompletionRequest &request);
+    // The editor's path for one the script names. A file inside the distro
+    // the session runs in comes back as a Linux path.
+    QString editorPath(const QString &scriptPath) const;
     void flushHeldOpens();
     void take(const QJsonObject &obj);
 

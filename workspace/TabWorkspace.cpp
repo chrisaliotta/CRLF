@@ -324,8 +324,10 @@ CodeEditor *TabWorkspace::createEditor(const DocumentFile &file, const QString &
     editor->setFilePath(file.path());
     applyIndent(editor, file.path());
     connect(editor, &CodeEditor::definitionActivated, this, &TabWorkspace::revealDefinition);
-    connect(editor, &CodeEditor::externalActivated, this,
-            [this, editor](const SymbolLocation &target) { revealExternal(editor, target); });
+    connect(editor, &CodeEditor::definitionRequested, this,
+            [this, editor](int line, int column, const SymbolLocation &fallback) {
+                emit definitionRequested(editor, line, column, fallback);
+            });
     editor->setLineWrapMode(m_wordWrap ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
     editor->setLineNumbersVisible(m_lineNumbers);
     editor->replaceText(text);
@@ -431,7 +433,7 @@ void TabWorkspace::goToDiagnostic(const QString &path, quintptr editorId, int li
     editor->setFocus();
 }
 
-void TabWorkspace::revealExternal(CodeEditor *editor, const SymbolLocation &target)
+void TabWorkspace::openExternal(CodeEditor *editor, const SymbolLocation &target)
 {
     const int generation = m_externalGeneration->fetchAndAddOrdered(1) + 1;
     ExternalQuery query;

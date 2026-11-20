@@ -110,8 +110,10 @@ public:
 signals:
     // Ctrl+click on a name whose definition is in the index.
     void definitionActivated(const QString &path, quintptr editorId, int line, int column);
-    // Ctrl+click on a package import or an unresolved stylesheet name.
-    void externalActivated(const SymbolLocation &target);
+    // Ctrl+click on a name the index does not resolve to a project file, at
+    // this 1-based position: one it marks as external, which is `fallback`,
+    // or one it does not know, where `fallback.external` is false.
+    void definitionRequested(int line, int column, const SymbolLocation &fallback);
     // The buffer has been still for 500ms and checking is enabled.
     void syntaxRequested();
     // Ctrl+Space, a word being started, or a trigger character. `trigger` is

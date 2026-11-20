@@ -95,6 +95,19 @@ def uri_for(path):
     return "file://" + urllib.parse.quote(text, safe="/:")
 
 
+def path_of(uri):
+    """The path a file URI names, as the server spells it.
+
+    A Windows drive comes as /C:/..., or /c%3A/... from a server that
+    encodes the colon. Inside WSL it is a distro path, which the editor
+    turns back into the path it uses.
+    """
+    text = urllib.parse.unquote(urllib.parse.urlparse(uri).path)
+    if len(text) > 2 and text[0] == "/" and text[2] == ":":
+        text = text[1:]
+    return text
+
+
 def name_of(path):
     return os.path.basename(linux_path(path).replace("\\", "/"))
 
@@ -272,7 +285,8 @@ class Server:
                         "workspace": {"configuration": True, "workspaceFolders": True},
                         "window": {"workDoneProgress": True},
                         "textDocument": {
-                            "completion": {"contextSupport": True, "completionItem": {"preselectSupport": True}}
+                            "completion": {"contextSupport": True, "completionItem": {"preselectSupport": True}},
+                            "definition": {"linkSupport": True},
                         },
                     },
                 },
@@ -409,6 +423,31 @@ class Server:
             return result.get("items") or [], bool(result.get("isIncomplete"))
         return result or [], False
 
+    def definition(self, uri, line, column):
+        """Where the name at this position is defined, or None.
+
+        A server answers with one location, a list of them, or a list of
+        links. The first is the one opened.
+        """
+        result = self.request(
+            "textDocument/definition",
+            {
+                "textDocument": {"uri": uri},
+                "position": {"line": line - 1, "character": column - 1},
+            },
+        )
+        if isinstance(result, dict):
+            result = [result]
+        if not result:
+            return None
+        target = result[0]
+        start = (target.get("targetSelectionRange") or target.get("range"))["start"]
+        return {
+            "path": path_of(target.get("targetUri") or target.get("uri")),
+            "line": start["line"] + 1,
+            "column": start["character"] + 1,
+        }
+
     def signature(self, uri, line, column):
         result = self.request(
             "textDocument/signatureHelp",
@@ -503,6 +542,9 @@ def answer_empty(request):
         reply({"id": request["id"], "revision": request["revision"], "signatures": []})
     elif kind == "completion":
         reply({"id": request["id"], "revision": request["revision"], "items": []})
+    elif kind == "definition":
+        # No path: the editor then looks the name up itself.
+        reply({"id": request["id"], "revision": request["revision"], "kind": "definition"})
 
 
 # Where a file's server comes from. argv is None when the toolchain is not
@@ -818,7 +860,7 @@ class Worker:
                 self._exited(server)
 
     def _answer(self, server, request, uri):
-        """Replies to an open, a signature or a completion. Returns the row count."""
+        """Replies to an open, a signature, a definition or a completion. Returns the row count."""
         kind = request["kind"]
         path = request["path"]
         line = request["line"]
@@ -830,6 +872,10 @@ class Worker:
             signatures, active = self._ask(server, path, lambda: server.signature(uri, line, column), ([], 0), False)
             reply(dict(base, signatures=signatures, activeSignature=active))
             return len(signatures)
+        if kind == "definition":
+            target = self._ask(server, path, lambda: server.definition(uri, line, column), None, False)
+            reply(dict(base, kind="definition", **(target or {})))
+            return 1 if target else 0
         trigger = request.get("trigger") or ""
         # A space is a trigger that the server answers with nothing most of
         # the time, so an empty list after one is not asked again.

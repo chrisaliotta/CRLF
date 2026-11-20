@@ -21,6 +21,7 @@ CompletionController::CompletionController(CompletionSession *session, ProcessOr
     connect(m_tabs, &TabWorkspace::completionRequested, this, &CompletionController::askCompletion);
     connect(m_tabs, &TabWorkspace::signatureRequested, this, &CompletionController::askSignature);
     connect(m_tabs, &TabWorkspace::documentationRequested, this, &CompletionController::askDocumentation);
+    connect(m_tabs, &TabWorkspace::definitionRequested, this, &CompletionController::askDefinition);
     connect(m_tabs, &TabWorkspace::editorRetargeted, this, [this](CodeEditor *editor) {
         warm(editor);
         emit statusChanged();
@@ -35,10 +36,14 @@ CompletionController::CompletionController(CompletionSession *session, ProcessOr
             Qt::QueuedConnection);
     connect(m_session, &CompletionSession::fileStateChanged, this, &CompletionController::applyFileState,
             Qt::QueuedConnection);
+    connect(m_session, &CompletionSession::definitionReady, this, &CompletionController::applyDefinition,
+            Qt::QueuedConnection);
     connect(m_session, &CompletionSession::failed, this, [this](const QString &text) {
         emit message(text);
         if (CodeEditor *editor = m_tabs->currentEditor())
             editor->showCompletions({});
+        // A session that stopped will not answer the click it was asked about.
+        fallBack();
     }, Qt::QueuedConnection);
 
     // The session's record says whether it is running and what its script
@@ -148,15 +153,15 @@ bool CompletionController::serves(const CodeEditor *editor) const
 }
 
 void CompletionController::send(CodeEditor *editor, const QString &kind, int id, const QString &trigger,
-                                const QString &data)
+                                const QString &data, int line, int column)
 {
     CompletionRequest request;
     request.kind = kind;
     request.id = id;
     request.revision = editor->documentRevision();
     request.path = editor->filePath();
-    request.line = editor->textCursor().blockNumber() + 1;
-    request.column = editor->textCursor().positionInBlock() + 1;
+    request.line = line > 0 ? line : editor->textCursor().blockNumber() + 1;
+    request.column = line > 0 ? column : editor->textCursor().positionInBlock() + 1;
     request.trigger = trigger;
     request.data = data;
     if (kind != QLatin1String("resolve"))
@@ -183,6 +188,40 @@ void CompletionController::askDocumentation(CodeEditor *editor, const Completion
         return;
     m_resolveData = item.data;
     send(editor, QStringLiteral("resolve"), ++m_resolveId, QString(), item.data);
+}
+
+void CompletionController::askDefinition(CodeEditor *editor, int line, int column, const SymbolLocation &fallback)
+{
+    m_definitionPending = true;
+    m_definitionEditor = editor;
+    m_definitionFallback = fallback;
+    ++m_definitionId;
+    if (m_running && serves(editor))
+        send(editor, QStringLiteral("definition"), m_definitionId, QString(), QString(), line, column);
+    else
+        fallBack();
+}
+
+void CompletionController::applyDefinition(int id, const QString &path, int line, int column)
+{
+    // A newer click, or a change of tab, has overtaken this one.
+    if (id != m_definitionId || !m_definitionPending)
+        return;
+    if (path.isEmpty()) {
+        fallBack();
+        return;
+    }
+    m_definitionPending = false;
+    m_tabs->revealDefinition(path, 0, line, column);
+}
+
+void CompletionController::fallBack()
+{
+    if (!m_definitionPending)
+        return;
+    m_definitionPending = false;
+    if (m_definitionFallback.external && !m_definitionEditor.isNull())
+        m_tabs->openExternal(m_definitionEditor, m_definitionFallback);
 }
 
 void CompletionController::applyCompletion(int id, int revision, const QList<CompletionItem> &items, bool incomplete)
@@ -227,6 +266,7 @@ void CompletionController::tabChanged()
     // A reply still on its way belongs to the tab that was left.
     ++m_completionId;
     ++m_signatureId;
+    m_definitionPending = false;
     if (CodeEditor *editor = m_tabs->currentEditor()) {
         // A tab opened since the session started has no state yet. One
         // reopened on a file the session knows takes that file's triggers.

@@ -101,6 +101,16 @@ void CompletionSession::write(const CompletionRequest &request)
     m_process->write(obj);
 }
 
+QString CompletionSession::editorPath(const QString &scriptPath) const
+{
+    const auto asked = m_editorPaths.constFind(scriptPath);
+    if (asked != m_editorPaths.cend())
+        return asked.value();
+    if (!m_process->distro().isEmpty() && scriptPath.startsWith(QLatin1Char('/')))
+        return WslPath::toWindows(m_process->distro(), scriptPath);
+    return scriptPath;
+}
+
 void CompletionSession::take(const QJsonObject &obj)
 {
     const QString kind = obj.value(QLatin1String("kind")).toString();
@@ -116,6 +126,11 @@ void CompletionSession::take(const QJsonObject &obj)
     }
     const int id = obj.value(QLatin1String("id")).toInt();
     const int revision = obj.value(QLatin1String("revision")).toInt();
+    if (kind == QLatin1String("definition")) {
+        emit definitionReady(id, editorPath(obj.value(QLatin1String("path")).toString()),
+                             obj.value(QLatin1String("line")).toInt(), obj.value(QLatin1String("column")).toInt());
+        return;
+    }
     if (kind == QLatin1String("resolve")) {
         emit resolved(id, obj.value(QLatin1String("data")).toString(),
                       obj.value(QLatin1String("detail")).toString(),
