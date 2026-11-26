@@ -30,6 +30,14 @@ vector, which needs --embed-provider. The index is kept in --index-dir, by
 default .crlf/data in the session's working directory. See index.py and
 embeddings.py.
 
+--orchestrator offers the model the tools that start other agents and
+direct them, which CRLF answers. See tools/agents.py. It is where a session
+starts: CRLF is also offered the choice as the session's Orchestrate option,
+and can turn it on or off for one conversation.
+
+A session the editor scopes to a folder (session/new's _meta.crlf.scope)
+keeps its own searches and listings to that folder.
+
 --context-budget is where the session's Context option starts: unlimited,
 or the tokens the conversation may reach before old tool results are
 shortened. See history.py.
@@ -62,6 +70,8 @@ from tools.context import rule_files
 PROTOCOL_VERSION = 1
 DEFAULT_RULES = ".crlf/rules"
 DEFAULT_INDEX_DIRECTORY = ".crlf/data"
+# The session's own option that offers the model the tools that start other agents.
+ORCHESTRATE_ID = "orchestrate"
 # Model replies in one turn before the turn ends with max_turn_requests.
 MAX_STEPS = 60
 
@@ -163,13 +173,32 @@ def prompt_text(blocks):
     return "\n\n".join(parts)
 
 
-def system_prompt(cwd, crlf_client, rules):
-    """`rules` is the names of the project's rules."""
+def system_prompt(cwd, crlf_client, rules, scope=None, orchestrator=False):
+    """`rules` is the names of the project's rules. `scope` is the folder
+    the editor holds the session to, or None."""
     shell = "cmd.exe" if os.name == "nt" else "bash"
     editor = ("The editor is CRLF. editor_state, problems, git_status, and read_terminal show what the user sees. "
+              "When the user wants help in the terminal they are working in, read it with read_terminal and type "
+              "into it with send_terminal, which they approve and watch; run_terminal_cmd is for your own commands "
+              "and runs where they do not see it. "
               if crlf_client else "")
     ruled = ("The project has rules: %s. Read the ones that bear on the task with fetch_rules before you start. "
              % ", ".join(rules) if rules else "")
+    scoped = ("You are scoped to the folder %s. The editor refuses any file outside it, your searches and listings "
+              "see only it, and every command asks the user first. Do the work inside it, and say so when the "
+              "task needs something outside it. " % scope if scope else "")
+    directing = ("You can divide work among other agents: spawn_agent starts one on a task of its own, with a "
+                 "folder scope when the task belongs to one folder, wait_agent returns what it answered, and "
+                 "send_agent, list_agents, and stop_agent direct it. Each one is a separate conversation that "
+                 "costs as much as this one and knows only what its task says, so start one when the work "
+                 "divides into parts that do not depend on each other, and give each a complete task. "
+                 if orchestrator and crlf_client else
+                 # Asked for agents, a model without the tools will act the part with background processes,
+                 # which the user cannot see in the editor or review.
+                 "You cannot start other agents or subagents. When the user asks for them, say that Orchestrate "
+                 "is off for this conversation, that they can turn it on in the Agent panel's settings, and ask "
+                 "whether to do the work yourself meanwhile. Do not imitate agents with processes, scripts, or "
+                 "commands. ")
     return (
         "You are a coding agent working in the user's editor on the project at %s, on %s. "
         "Find code with codebase_search when you know what it does, grep_search when you know its text, and "
@@ -178,16 +207,22 @@ def system_prompt(cwd, crlf_client, rules):
         "Make focused changes with edit_file; use write_file for new files. "
         "The user reviews every write and may reject it; when that happens, ask what they want instead. "
         "run_terminal_cmd runs one command line in %s and may need the user's approval. "
-        "%s%sAnswer in Markdown, briefly, and say what you changed."
-        % (cwd, platform.system(), shell, editor, ruled)
+        "%s%s%s%sAnswer in Markdown, briefly, and say what you changed."
+        % (cwd, platform.system(), shell, editor, ruled, scoped, directing)
     )
 
 
 class Session:
-    def __init__(self, agent, cwd, adapter, models, settings, index, prices):
+    def __init__(self, agent, cwd, adapter, models, settings, index, prices, scope=None):
         self.agent = agent
         self.id = "session-" + uuid.uuid4().hex[:12]
         self.cwd = cwd
+        # The folder the editor holds the session to, or None. The editor
+        # refuses what it is asked for outside it; the tools that read the
+        # disk themselves keep to it too.
+        self.scope = os.path.normpath(scope) if scope else None
+        # Whether the tools that start and direct other agents are offered.
+        self.orchestrator = agent.options.orchestrator
         self.adapter = adapter
         # [(id, display name)], as the provider listed them.
         self.models = models
@@ -216,10 +251,17 @@ class Session:
         # Ids of the commands left running in the background, released when the session ends.
         self.terminals = []
         # Where the next command runs when it names no directory: where the last one was told to.
-        self.command_cwd = cwd
-        self.tools = Tools(self, agent.crlf_client)
-        # Built once, so every request of the session starts with the same text.
-        self.system = system_prompt(cwd, agent.crlf_client, list(rule_files(self.rules)))
+        self.command_cwd = self.scope or cwd
+        self.equip()
+
+    def equip(self):
+        """Builds the tools and the system prompt. They are built once and
+        kept, so every request of the session starts with the same text,
+        which is what a provider's prompt cache matches. Turning Orchestrate
+        on or off changes both, and costs that cache once."""
+        self.tools = Tools(self, self.agent.crlf_client)
+        self.system = system_prompt(self.cwd, self.agent.crlf_client, list(rule_files(self.rules)), self.scope,
+                                    self.orchestrator)
 
     def config_options(self):
         """The ACP config options for the model in use, each with its
@@ -235,12 +277,29 @@ class Session:
             if all(choice["value"] != current for choice in option["options"]):
                 option["options"].append({"value": current, "name": current})
             option["currentValue"] = current
+        if self.agent.crlf_client:
+            # Only CRLF answers the agent tools, so only it is offered the
+            # switch. It belongs to this conversation: _meta tells CRLF not
+            # to carry the choice to the agent's next one, which starts
+            # where the command line says. Context stays last.
+            options.insert(len(options) - 1, {
+                "id": ORCHESTRATE_ID, "name": "Orchestrate", "category": "_crlf", "type": "boolean",
+                "description": "Let the agent start other agents and direct them. You are asked before each one "
+                               "starts, and each is a conversation of its own in the Agent panel",
+                "currentValue": self.orchestrator, "_meta": {"crlf": {"remember": False}}})
         return options
 
     def set_config_option(self, id, value):
         """Returns the options after the change. The value comes from the
         client, so it is checked against what was offered."""
         offered = {option["id"]: option for option in self.config_options()}
+        if id == ORCHESTRATE_ID and id in offered:
+            if not isinstance(value, bool):
+                raise RpcError(-32602, "%r is not a value of %s" % (value, id))
+            if value != self.orchestrator:
+                self.orchestrator = value
+                self.equip()
+            return self.config_options()
         if id not in offered or all(choice["value"] != value for choice in offered[id]["options"]):
             raise RpcError(-32602, "%r is not a value of %s" % (value, id))
         self.settings[id] = value
@@ -457,7 +516,9 @@ class Agent:
         session = Session(self, cwd, adapter, models, settings,
                           index.create(self.options.index, cwd, session_path(cwd, self.options.index_dir), embedder,
                                        lambda: walk(cwd)),
-                          usage.load(self.options.prices))
+                          usage.load(self.options.prices),
+                          # CRLF's own field. Another client sends none.
+                          ((params.get("_meta") or {}).get("crlf") or {}).get("scope"))
         self.sessions[session.id] = session
         self.status("ready: %s" % self.options.model)
         session.refresh_index()
@@ -563,6 +624,10 @@ def main():
                              "shipped models.json, for the client's usage line. See usage.py")
     parser.add_argument("--context-window", type=int, metavar="TOKENS",
                         help="The model's context size, for a model no list has. It comes before a listed size")
+    parser.add_argument("--orchestrator", action="store_true",
+                        help="Start each session with the Orchestrate option on: the model is offered the tools "
+                             "that start and direct other agents. Only CRLF answers them, and it asks the user "
+                             "before an agent is started")
     options = parser.parse_args()
     options.rules = options.rules or [DEFAULT_RULES]
     if options.index == "vector" and not options.embed_provider:

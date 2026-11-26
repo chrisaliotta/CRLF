@@ -1,10 +1,12 @@
 // Confirms the parts of the agent protocol that decide what the editor does
 // without a process: AgentPolicy, which is the one place an agent's request
-// is checked, and the reading of JSON-RPC messages and session updates the
+// is checked, AgentRoster, which holds what an orchestrating agent may do
+// with others, and the reading of JSON-RPC messages and session updates the
 // Agent panel draws from. See docs/agent.md.
 
 #include "agent/AcpTypes.h"
 #include "agent/AgentPolicy.h"
+#include "agent/AgentRoster.h"
 #include "agent/JsonRpc.h"
 
 #include <QJsonDocument>
@@ -62,6 +64,121 @@ private slots:
 
         QCOMPARE(accessNamed(QStringLiteral("allow"), AgentAccess::Ask), AgentAccess::Allow);
         QCOMPARE(accessNamed(QStringLiteral("sometimes"), AgentAccess::Ask), AgentAccess::Ask);
+    }
+
+    // Autopilot lets the agent use the terminal with nobody answering
+    // cards, so its edges are the ones that matter. Switching it off is
+    // how the user pauses the agent: the very next terminal action must
+    // ask again, or the pause does not hold. It must not reach past the
+    // terminal, past the project's folder, or past a `deny`, or switching
+    // it on would hand over more than the terminal.
+    void autopilotAllowsTheTerminalOnlyWhileItIsOn()
+    {
+        const QString inside = QStringLiteral("/home/me/app/build");
+        AgentPolicy policy(QStringLiteral("/home/me/app"), AgentPermissions());
+        QCOMPARE(policy.decide(AgentAction::Terminal, inside), AgentAccess::Ask);
+        QVERIFY(!policy.unattended(AgentAction::Terminal, inside));
+
+        policy.setAutopilot(true);
+        QCOMPARE(policy.decide(AgentAction::Terminal, inside), AgentAccess::Allow);
+        QVERIFY(policy.unattended(AgentAction::Terminal, inside));
+        QCOMPARE(policy.decide(AgentAction::Terminal, QStringLiteral("/tmp")), AgentAccess::Ask);
+        QCOMPARE(policy.decide(AgentAction::Write, QStringLiteral("/home/me/app/a.txt")), AgentAccess::Review);
+
+        policy.setAutopilot(false);
+        QCOMPARE(policy.decide(AgentAction::Terminal, inside), AgentAccess::Ask);
+
+        AgentPermissions denied;
+        denied.terminal = AgentAccess::Deny;
+        AgentPolicy strict(QStringLiteral("/home/me/app"), denied);
+        strict.setAutopilot(true);
+        QCOMPARE(strict.decide(AgentAction::Terminal, inside), AgentAccess::Deny);
+
+        // What the user already allowed for the session is not autopilot's
+        // doing, so it is not reported as run unattended.
+        AgentPolicy granted(QStringLiteral("/home/me/app"), AgentPermissions());
+        granted.grant(AgentAction::Terminal);
+        granted.setAutopilot(true);
+        QVERIFY(!granted.unattended(AgentAction::Terminal, inside));
+    }
+
+    // A scoped agent is one the user fenced into a folder. A read or a
+    // write outside it is refused outright: asking would turn the fence
+    // into a question the user answers a dozen times. Its commands are the
+    // other way round. A shell is not held to any folder, so every one
+    // asks, and nothing that lifts the question elsewhere may lift it here:
+    // not `allow` in the file, not Always Allow, not autopilot.
+    void aScopedAgentIsRefusedOutsideAndAlwaysAskedForTheTerminal()
+    {
+        AgentPermissions open;
+        open.read = AgentAccess::Allow;
+        open.write = AgentAccess::Allow;
+        open.terminal = AgentAccess::Allow;
+        AgentPolicy policy(QStringLiteral("/home/me/app"), open, QStringLiteral("/home/me/app/src/ui"));
+        const QString inside = QStringLiteral("/home/me/app/src/ui/panel.cpp");
+        const QString sibling = QStringLiteral("/home/me/app/src/core/engine.cpp");
+
+        QVERIFY(policy.scoped());
+        QCOMPARE(policy.decide(AgentAction::Read, inside), AgentAccess::Allow);
+        QCOMPARE(policy.decide(AgentAction::Write, inside), AgentAccess::Allow);
+        QCOMPARE(policy.decide(AgentAction::Read, sibling), AgentAccess::Deny);
+        QCOMPARE(policy.decide(AgentAction::Write, sibling), AgentAccess::Deny);
+        QCOMPARE(policy.decide(AgentAction::Read, QStringLiteral("/home/me/app/src/ui/../core/engine.cpp")),
+                 AgentAccess::Deny);
+        QCOMPARE(policy.decide(AgentAction::Read, QStringLiteral("/home/me/app/src/ui2/x.cpp")), AgentAccess::Deny);
+
+        const QString folder = QStringLiteral("/home/me/app/src/ui");
+        QCOMPARE(policy.decide(AgentAction::Terminal, folder), AgentAccess::Ask);
+        QVERIFY(!policy.canGrant(AgentAction::Terminal, folder));
+        policy.grant(AgentAction::Terminal);
+        policy.setAutopilot(true);
+        QCOMPARE(policy.decide(AgentAction::Terminal, folder), AgentAccess::Ask);
+        QVERIFY(!policy.unattended(AgentAction::Terminal, folder));
+
+        // Without a scope nothing changes: the project's folder is the limit.
+        const AgentPolicy whole(QStringLiteral("/home/me/app"), open);
+        QCOMPARE(whole.decide(AgentAction::Read, sibling), AgentAccess::Allow);
+        QCOMPARE(whole.decide(AgentAction::Terminal, folder), AgentAccess::Allow);
+    }
+
+    // An orchestrating agent asks the editor to start and direct others,
+    // and what it asks comes from a model. These are the limits it must not
+    // be able to talk its way past: an agent it started cannot start more,
+    // so the tree is one level deep and ends; the window holds eight; a
+    // worker of a scoped agent is scoped inside it, so starting a worker is
+    // no way out of a scope; and an agent reaches only its own workers, not
+    // the user's other conversations.
+    void theRosterHoldsWhatAnOrchestratorMayDo()
+    {
+        const QString app = QStringLiteral("/home/me/app");
+        AgentRoster roster;
+        const int lead = roster.add(0, QString());
+        const int fenced = roster.add(0, app + QStringLiteral("/src/ui"));
+        QCOMPARE(roster.refusal(lead, QString(), app), QString());
+        QCOMPARE(roster.refusal(lead, app + QStringLiteral("/docs"), app), QString());
+        QVERIFY(!roster.refusal(lead, QStringLiteral("/home/me/other"), app).isEmpty());
+
+        QCOMPARE(roster.refusal(fenced, app + QStringLiteral("/src/ui/widgets"), app), QString());
+        QVERIFY(!roster.refusal(fenced, app + QStringLiteral("/src/core"), app).isEmpty());
+        QVERIFY(!roster.refusal(fenced, QString(), app).isEmpty());
+
+        const int worker = roster.add(lead, QString());
+        QVERIFY(!roster.refusal(worker, QString(), app).isEmpty());
+        QVERIFY(roster.owns(lead, worker));
+        QVERIFY(!roster.owns(fenced, worker));
+        QVERIFY(!roster.owns(lead, fenced));
+        QVERIFY(!roster.owns(lead, 99));
+        QCOMPARE(roster.workers(lead), QList<int>{worker});
+
+        while (!roster.full())
+            roster.add(0, QString());
+        QCOMPARE(roster.ids().size(), AgentRoster::kMaxAgents);
+        QVERIFY(!roster.refusal(lead, QString(), app).isEmpty());
+
+        // A closed orchestrator leaves its worker standing on its own.
+        roster.remove(lead);
+        QCOMPARE(roster.parent(worker), 0);
+        QCOMPARE(roster.refusal(worker, QString(), app), QString());
     }
 
     // A response has no method; a notification has no id. Responses are
@@ -165,7 +282,8 @@ private slots:
             {"id":"effort","name":"Effort","type":"select","currentValue":"high",
              "options":[{"group":"g1","name":"Usual","options":[{"value":"low","name":"Low"}]},
                         {"group":"g2","name":"More","options":[{"value":"high","name":"High"}]}]},
-            {"id":"brave","name":"Brave","type":"boolean","currentValue":true},
+            {"id":"brave","name":"Brave","type":"boolean","currentValue":true,
+             "_meta":{"crlf":{"remember":false}}},
             {"id":"slider","name":"Slider","type":"range","currentValue":3}]})");
         const AgentUpdate read = readUpdate(update);
         QCOMPARE(read.kind, AgentUpdateKind::ConfigOptions);
@@ -180,6 +298,11 @@ private slots:
         QCOMPARE(options.at(1).choices.at(1).value, QStringLiteral("high"));
         QCOMPARE(options.at(1).choices.at(1).group, QStringLiteral("More"));
         QCOMPARE(options.at(2).type, QStringLiteral("boolean"));
+        // A choice is kept for the agent's next session unless the agent
+        // says it belongs to this conversation, as Orchestrate does: kept,
+        // it would switch on for every later chat with that agent.
+        QVERIFY(options.at(0).remembered);
+        QVERIFY(!options.at(2).remembered);
         QCOMPARE(options.at(2).currentValue.typeId(), int(QMetaType::Bool));
         QVERIFY(options.at(2).currentValue.toBool());
     }

@@ -6,9 +6,10 @@
 #include "io/DocumentFile.h"
 #include "io/FileOperations.h"
 #include "io/LineDiff.h"
+#include "io/PathCompare.h"
 #include "process/ProcessOrchestrator.h"
 #include "process/UiPost.h"
-#include "terminal/TerminalPanel.h"
+#include "terminal/TerminalSessions.h"
 #include "workspace/TabWorkspace.h"
 
 #include <QDir>
@@ -53,13 +54,13 @@ QString changeSummary(const QList<LineChange> &changes, bool exists, int lineCou
 } // namespace
 
 AgentHost::AgentHost(AgentSession *session, AgentPanel *panel, TabWorkspace *tabs, SourceControl *sourceControl,
-                     TerminalPanel *terminal, ProcessOrchestrator *orchestrator, QObject *parent)
+                     TerminalSessions *terminals, ProcessOrchestrator *orchestrator, QObject *parent)
     : QObject(parent)
     , m_session(session)
     , m_panel(panel)
     , m_tabs(tabs)
     , m_sourceControl(sourceControl)
-    , m_terminal(terminal)
+    , m_terminals(terminals)
     , m_orchestrator(orchestrator)
 {
     m_handlers = {
@@ -71,19 +72,83 @@ AgentHost::AgentHost(AgentSession *session, AgentPanel *panel, TabWorkspace *tab
         {QStringLiteral("_crlf/editor/state"), &AgentHost::editorState},
         {QStringLiteral("_crlf/problems"), &AgentHost::problems},
         {QStringLiteral("_crlf/git/status"), &AgentHost::gitStatus},
+        {QStringLiteral("_crlf/terminal/list"), &AgentHost::listTerminals},
         {QStringLiteral("_crlf/terminal/read"), &AgentHost::readTerminal},
         {QStringLiteral("_crlf/terminal/send"), &AgentHost::sendTerminal},
     };
 }
 
-void AgentHost::begin(const QString &workingDirectory, const AgentPermissions &permissions)
+void AgentHost::begin(const QString &workingDirectory, const AgentPermissions &permissions, const QString &scope)
 {
     m_root = workingDirectory;
-    m_policy = AgentPolicy(workingDirectory, permissions);
+    m_policy = AgentPolicy(workingDirectory, permissions, scope);
+    m_typedInto.clear();
+}
+
+QString AgentHost::ioKey()
+{
+    return QStringLiteral("agent-io:%1:%2").arg(m_session->id()).arg(++m_reads);
+}
+
+bool AgentHost::visible(const QString &path) const
+{
+    return !m_policy.scoped() || m_policy.inside(path);
+}
+
+QString AgentHost::denial(AgentAction action, const QString &path) const
+{
+    if (m_policy.scoped() && !m_policy.inside(path) && action != AgentAction::Terminal) {
+        return QStringLiteral("%1 is outside the folder this agent is scoped to, %2.")
+            .arg(QDir::toNativeSeparators(path), QDir::toNativeSeparators(m_policy.folder()));
+    }
+    return action == AgentAction::Write ? QStringLiteral("This project does not let the agent write files.")
+                                        : QStringLiteral("This project does not allow that.");
+}
+
+void AgentHost::answer(const QJsonValue &id, const QJsonValue &result)
+{
+    reply(id, result);
+}
+
+void AgentHost::refuse(const QJsonValue &id, int code, const QString &message)
+{
+    reject(id, code, message);
+}
+
+void AgentHost::authorizeAgents(const AgentRequest &request, const QString &title, const QString &detail,
+                                std::function<void()> allowed)
+{
+    authorize(request, AgentAction::Agents, m_policy.folder(), title, detail, std::move(allowed));
+}
+
+void AgentHost::setAutopilot(bool on)
+{
+    m_policy.setAutopilot(on);
+    // Each answer takes its card out of m_waiting, and reporting one can
+    // use up the budget and switch autopilot off again.
+    const QList<Waiting> waiting = m_waiting.values();
+    for (const Waiting &card : waiting) {
+        if (!m_policy.autopilot())
+            return;
+        emit ranUnattended(card.what);
+        m_panel->choose(card.card, 0);
+    }
+}
+
+void AgentHost::interruptTerminal()
+{
+    if (m_terminals->has(m_typedInto))
+        m_terminals->sendInput(m_typedInto, QStringLiteral("\x03"));
 }
 
 void AgentHost::handle(const AgentRequest &request)
 {
+    // Starting and directing other agents is the hub's to answer: it is
+    // the one that knows the window's agents.
+    if (request.method.startsWith(QLatin1String("_crlf/agent/"))) {
+        emit agentRequested(request);
+        return;
+    }
     const Handler handler = m_handlers.value(request.method);
     if (handler == nullptr) {
         reject(request.id, RpcCode::MethodNotFound, QStringLiteral("CRLF does not answer %1").arg(request.method));
@@ -119,7 +184,7 @@ void AgentHost::writeFile(const AgentRequest &request)
         applyWrite(request, path, text);
         return;
     case AgentAccess::Deny:
-        reject(request.id, RpcCode::Rejected, QStringLiteral("This project does not let the agent write files."));
+        reject(request.id, RpcCode::Rejected, denial(AgentAction::Write, path));
         return;
     case AgentAccess::Ask:
     case AgentAccess::Review:
@@ -173,7 +238,7 @@ void AgentHost::applyWrite(const AgentRequest &request, const QString &path, con
         return;
     }
     QPointer<AgentHost> alive(this);
-    m_orchestrator->submit(QStringLiteral("agent-io:%1").arg(++m_reads), QStringLiteral("Agent write"), shown(path), 0,
+    m_orchestrator->submit(ioKey(), QStringLiteral("Agent write"), shown(path), 0,
                            path, [alive, answer, path, text] {
         DocumentFile file(path);
         if (QFileInfo::exists(path)) {
@@ -199,7 +264,7 @@ void AgentHost::deleteFile(const AgentRequest &request)
                                : QStringLiteral("The file is deleted for good. This folder has no Recycle Bin.");
     authorize(request, AgentAction::Write, path, QStringLiteral("Delete %1").arg(shown(path)), detail, [this, id, path] {
         QPointer<AgentHost> alive(this);
-        m_orchestrator->submit(QStringLiteral("agent-io:%1").arg(++m_reads), QStringLiteral("Agent delete"), shown(path),
+        m_orchestrator->submit(ioKey(), QStringLiteral("Agent delete"), shown(path),
                                0, path, [alive, id, path] {
             const bool exists = QFileInfo(path).isFile();
             const bool removed = exists && FileOperations::remove(path);
@@ -247,7 +312,7 @@ void AgentHost::requestPermission(const AgentRequest &request)
 void AgentHost::createTerminal(const AgentRequest &request)
 {
     QString cwd = request.params.value(QLatin1String("cwd")).toString();
-    cwd = cwd.isEmpty() ? m_root : m_policy.resolve(cwd);
+    cwd = cwd.isEmpty() ? m_policy.folder() : m_policy.resolve(cwd);
     QStringList line{request.params.value(QLatin1String("command")).toString()};
     for (const QJsonValue &arg : request.params.value(QLatin1String("args")).toArray())
         line.append(arg.toString());
@@ -264,16 +329,17 @@ void AgentHost::createTerminal(const AgentRequest &request)
 void AgentHost::editorState(const AgentRequest &request)
 {
     const QJsonValue id = request.id;
-    authorize(request, AgentAction::Read, m_root, QStringLiteral("See the open files"), QString(), [this, id] {
+    authorize(request, AgentAction::Read, m_policy.folder(), QStringLiteral("See the open files"), QString(), [this, id] {
         QJsonArray files;
         for (CodeEditor *editor : m_tabs->editors()) {
-            if (editor->filePath().isEmpty())
+            if (editor->filePath().isEmpty() || !visible(editor->filePath()))
                 continue;
             files.append(QJsonObject{{QStringLiteral("path"), agentPath(m_root, editor->filePath())},
                                      {QStringLiteral("modified"), editor->document()->isModified()}});
         }
         QJsonObject state{{QStringLiteral("files"), files}};
-        if (CodeEditor *editor = m_tabs->currentEditor(); editor != nullptr && !editor->filePath().isEmpty()) {
+        if (CodeEditor *editor = m_tabs->currentEditor();
+            editor != nullptr && !editor->filePath().isEmpty() && visible(editor->filePath())) {
             const QTextCursor cursor = editor->textCursor();
             state.insert(QLatin1String("activeFile"), agentPath(m_root, editor->filePath()));
             state.insert(QLatin1String("line"), cursor.blockNumber() + 1);
@@ -287,10 +353,10 @@ void AgentHost::editorState(const AgentRequest &request)
 void AgentHost::problems(const AgentRequest &request)
 {
     const QJsonValue id = request.id;
-    authorize(request, AgentAction::Read, m_root, QStringLiteral("See the problems"), QString(), [this, id] {
+    authorize(request, AgentAction::Read, m_policy.folder(), QStringLiteral("See the problems"), QString(), [this, id] {
         QJsonArray found;
         for (CodeEditor *editor : m_tabs->editors()) {
-            if (editor->filePath().isEmpty())
+            if (editor->filePath().isEmpty() || !visible(editor->filePath()))
                 continue;
             for (const Diagnostic &span : editor->diagnostics()) {
                 found.append(QJsonObject{{QStringLiteral("path"), agentPath(m_root, editor->filePath())},
@@ -307,14 +373,18 @@ void AgentHost::problems(const AgentRequest &request)
 void AgentHost::gitStatus(const AgentRequest &request)
 {
     const QJsonValue id = request.id;
-    authorize(request, AgentAction::Read, m_root, QStringLiteral("See git status"), QString(), [this, id] {
+    authorize(request, AgentAction::Read, m_policy.folder(), QStringLiteral("See git status"), QString(), [this, id] {
         QJsonArray repositories;
         for (const QString &root : m_sourceControl->roots()) {
             const GitStatus *status = m_sourceControl->status(root);
-            if (status == nullptr)
+            // A scoped agent is told of a repository its scope is in or
+            // holds, and of the changes inside the scope.
+            if (status == nullptr || !(visible(root) || pathInside(m_policy.folder(), root)))
                 continue;
             QJsonArray changes;
             for (const GitChange &change : status->changes) {
+                if (!visible(QDir(root).filePath(change.path)))
+                    continue;
                 QJsonObject entry{{QStringLiteral("path"), change.path},
                                   {QStringLiteral("index"), QString(change.index)},
                                   {QStringLiteral("worktree"), QString(change.worktree)}};
@@ -338,27 +408,68 @@ void AgentHost::gitStatus(const AgentRequest &request)
     });
 }
 
-void AgentHost::readTerminal(const AgentRequest &request)
+void AgentHost::listTerminals(const AgentRequest &request)
 {
     const QJsonValue id = request.id;
-    authorize(request, AgentAction::Read, m_root, QStringLiteral("Read your terminal"), QString(), [this, id] {
-        reply(id, QJsonObject{{QStringLiteral("text"), m_terminal->transcript()}});
+    authorize(request, AgentAction::Read, m_policy.folder(), QStringLiteral("See your terminals"), QString(), [this, id] {
+        QJsonArray terminals;
+        for (const TerminalSessions::Entry &entry : m_terminals->list()) {
+            terminals.append(QJsonObject{{QStringLiteral("id"), entry.id},
+                                         {QStringLiteral("name"), entry.name},
+                                         {QStringLiteral("current"), entry.current}});
+        }
+        reply(id, QJsonObject{{QStringLiteral("terminals"), terminals}});
     });
+}
+
+void AgentHost::readTerminal(const AgentRequest &request)
+{
+    const QString terminal = terminalFor(request);
+    if (terminal.isEmpty())
+        return;
+    const QJsonValue id = request.id;
+    authorize(request, AgentAction::Read, m_policy.folder(), QStringLiteral("Read your terminal"), m_terminals->name(terminal),
+              [this, id, terminal] {
+                  if (terminalStillOpen(id, terminal))
+                      reply(id, QJsonObject{{QStringLiteral("text"), m_terminals->transcript(terminal)}});
+              });
 }
 
 void AgentHost::sendTerminal(const AgentRequest &request)
 {
-    if (m_terminal->sessionCount() == 0) {
-        reject(request.id, RpcCode::Internal, QStringLiteral("No terminal is open."));
+    const QString terminal = terminalFor(request);
+    if (terminal.isEmpty())
         return;
-    }
     const QString text = request.params.value(QLatin1String("text")).toString();
     const QJsonValue id = request.id;
-    authorize(request, AgentAction::Terminal, m_root, QStringLiteral("Type into your terminal"), clipped(text),
-              [this, id, text] {
-                  m_terminal->sendInput(text);
+    authorize(request, AgentAction::Terminal, m_policy.folder(),
+              QStringLiteral("Type into your terminal %1").arg(m_terminals->name(terminal)), clipped(text),
+              [this, id, terminal, text] {
+                  if (!terminalStillOpen(id, terminal))
+                      return;
+                  m_typedInto = terminal;
+                  m_terminals->sendInput(terminal, text);
                   reply(id, QJsonObject());
               });
+}
+
+QString AgentHost::terminalFor(const AgentRequest &request)
+{
+    const QJsonValue named = request.params.value(QLatin1String("terminal"));
+    const QString id = named.isUndefined() || named.isNull() ? m_terminals->currentId() : named.toVariant().toString();
+    if (m_terminals->has(id))
+        return id;
+    reject(request.id, RpcCode::NotFound,
+           id.isEmpty() ? QStringLiteral("No terminal is open.") : QStringLiteral("There is no terminal %1.").arg(id));
+    return {};
+}
+
+bool AgentHost::terminalStillOpen(const QJsonValue &id, const QString &terminal)
+{
+    if (m_terminals->has(terminal))
+        return true;
+    reject(id, RpcCode::NotFound, QStringLiteral("That terminal was closed."));
+    return false;
 }
 
 void AgentHost::authorize(const AgentRequest &request, AgentAction action, const QString &path, const QString &title,
@@ -367,26 +478,49 @@ void AgentHost::authorize(const AgentRequest &request, AgentAction action, const
     const QJsonValue id = request.id;
     switch (m_policy.decide(action, path)) {
     case AgentAccess::Allow:
+        if (m_policy.unattended(action, path))
+            emit ranUnattended(detail);
         allowed();
         return;
     case AgentAccess::Deny:
-        reject(id, RpcCode::Rejected, QStringLiteral("This project does not allow that."));
+        reject(id, RpcCode::Rejected, denial(action, path));
         return;
     case AgentAccess::Ask:
     case AgentAccess::Review:
         break;
     }
-    QList<AgentChoice> choices{{QStringLiteral("Allow"), allowed}};
-    if (m_policy.inside(path)) {
-        choices.append({QStringLiteral("Always Allow"), [this, action, allowed] {
+    // A scoped agent's command is asked about every time, and the card
+    // says why: the scope holds its file requests, not what a shell does.
+    QString shownDetail = detail;
+    if (m_policy.scoped() && action == AgentAction::Terminal) {
+        shownDetail += QStringLiteral("\n\nThis agent is scoped to %1. A command is not confined to that folder.")
+                           .arg(QDir::toNativeSeparators(m_policy.folder()));
+    }
+    // A terminal card inside the folder is one autopilot answers when it is
+    // switched on, so it is remembered until it is answered or dismissed.
+    const bool resumable = action == AgentAction::Terminal && m_policy.canGrant(action, path);
+    const int asked = ++m_asked;
+    const auto answered = [this, asked](std::function<void()> answer) {
+        return [this, asked, answer] {
+            m_waiting.remove(asked);
+            answer();
+        };
+    };
+    QList<AgentChoice> choices{{QStringLiteral("Allow"), answered(allowed)}};
+    if (m_policy.canGrant(action, path)) {
+        choices.append({QStringLiteral("Always Allow"), answered([this, action, allowed] {
                             m_policy.grant(action);
                             allowed();
-                        }});
+                        })});
     }
-    choices.append({QStringLiteral("Reject"),
-                    [this, id] { reject(id, RpcCode::Rejected, QStringLiteral("The user rejected this request.")); }});
-    m_panel->ask(title, detail, choices,
-                 [this, id] { reject(id, RpcCode::Rejected, QStringLiteral("The turn was cancelled.")); });
+    choices.append({QStringLiteral("Reject"), answered([this, id] {
+                        reject(id, RpcCode::Rejected, QStringLiteral("The user rejected this request."));
+                    })});
+    const int card = m_panel->ask(title, shownDetail, choices, answered([this, id] {
+        reject(id, RpcCode::Rejected, QStringLiteral("The turn was cancelled."));
+    }));
+    if (resumable)
+        m_waiting.insert(asked, {card, detail});
 }
 
 void AgentHost::currentText(const QString &path, std::function<void(bool exists, const QString &text)> done)
@@ -396,7 +530,7 @@ void AgentHost::currentText(const QString &path, std::function<void(bool exists,
         return;
     }
     QPointer<AgentHost> alive(this);
-    m_orchestrator->submit(QStringLiteral("agent-io:%1").arg(++m_reads), QStringLiteral("Agent read"), shown(path), 0,
+    m_orchestrator->submit(ioKey(), QStringLiteral("Agent read"), shown(path), 0,
                            path, [alive, path, done] {
         const bool exists = QFileInfo(path).isFile();
         DocumentFile file(path);

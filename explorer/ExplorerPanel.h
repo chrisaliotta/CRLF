@@ -68,6 +68,10 @@ signals:
     void virtualFoldersEdited(const QList<FileGroup> &groups);
     // Open in New Window, on a folder.
     void newWindowRequested(const QString &folder);
+    // Attach to Agent, on a file.
+    void attachRequested(const QString &path);
+    // New Agent Scoped to This Folder, on a folder.
+    void agentScopeRequested(const QString &folder);
 
 private:
     QToolButton *makeHeaderButton(const QString &glyph, const QString &toolTip);

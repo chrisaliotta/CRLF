@@ -46,8 +46,8 @@ Cancel and Reload act on the selected Active row. Cancel always drops the record
 | `syntax:<editor>` | Stops that editor's check | Checks the editor's current text again |
 | `command:<name>` | Stops the menu command | Runs the command again, as choosing it from the menu does |
 | `git:<n>` | Stops that git job. The repository's next queued job starts | Not offered |
-| `agent` | Stops the agent. The next message starts it again | Starts a new session with an empty transcript |
-| `agent-terminal:<id>` | Stops a command the agent is running. The agent reads its exit | Not offered |
+| `agent:<id>` | Stops that agent. The next message to it starts it again | Starts a new session with an empty transcript |
+| `agent-terminal:<agent>:<n>` | Stops a command that agent is running. The agent reads its exit | Not offered |
 | Anything else | Drops the record. A pool task already running keeps going, and its result is no longer the current one | Not offered |
 
 Reload starts the command string again, so an edited script is read from disk. Nothing watches the script.
@@ -63,9 +63,11 @@ Restart Services, on Active, needs no selection. It starts autocomplete again an
 | Syntax check | `SyntaxRunner` on the orchestrator thread, after the editor's 500ms idle timer | `SyntaxController::apply` draws marks and updates Problems |
 | Completion | `CompletionSession` on the orchestrator thread. The process stays up; each request is one JSON line | `CompletionController::applyCompletion` fills the popup |
 | Menu command | `CommandRunner` on the orchestrator thread | Output chunks and exit state, which the Output page already displays |
-| Agent | `AgentSession` on the orchestrator thread. The process stays up; it speaks JSON-RPC, one object per line. See [agent.md](agent.md) | `AgentHost` answers the agent's requests; `AgentPanel` draws the transcript |
+| Agent | One `AgentSession` for each agent of the window, on the orchestrator thread. The process stays up; it speaks JSON-RPC, one object per line. See [agent.md](agent.md) | `AgentHub` opens and ends the agents; each one's `AgentHost` answers its requests and its `AgentPanel` draws the transcript |
 | Agent command | `AgentTerminals` on the orchestrator thread, one process per `terminal/create` | The Output log `agent: <command>` |
-| Agent file read or write | Pool, for a file that is not open | An open file's text, and its replacement |
+| Agent file read or write | Pool, keyed `agent-io:<agent>:<n>`, for a file that is not open | An open file's text, and its replacement |
+| Agent attachment | Pool, keyed `agent-attach:<agent>:<n>`: telling files from folders among the paths picked or dropped reads the disk | The chips above the prompt |
+| Interactive shell | `ConPtySession`: the pseudoconsole and a thread of its own that reads the shell's output. Not a Processes row | `TerminalView` draws the bytes. A key, a paste, or the agent's `_crlf/terminal/send` is written to the shell's input pipe, and nothing waits for what the shell prints |
 | Symbol scan | Pool. The editor's 200ms timer is the `Sleep` record | `applyDisk` and the index update |
 | External lookup and opening a definition | Pool | Opening the tab |
 | Explorer listing | Pool. The first read of a folder is a History row; reading it again is not, because that repeats on its own | The model update: the first read fills the folder, a later read changes only the rows that differ |

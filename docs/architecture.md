@@ -14,12 +14,12 @@ Each folder at the repository root is one module. A feature's widgets, its contr
 | `project/` | The `.crlf` files: finding, merging, reading, saving, and workspace trust | `ProjectCommands`, `ProjectMerge`, `ProjectTrust`, `ProjectTrustGate`, `WorkspaceSeed`, `TrustBar`, `ProjectController` |
 | `editor/` | The text editing surface and definition navigation | `CodeEditor`, `Gutter`, `FoldController`, `FoldingLayout.h`, `CompletionPopup`, `CompletionItem.h`, `Diagnostic`, `ChangeMark.h`, `SymbolIndex`, `SymbolLocation.h`, `ImportAliases`, `ExternalLookup`, `TailwindNames` |
 | `hex/` | The hex view | `HexView` |
-| `terminal/` | The interactive shell | `ConPtySession`, `TerminalView`, `TerminalPanel` |
+| `terminal/` | The interactive shells: the window's set of them, the view of one, and the panel that docks them | `ConPtySession`, `TerminalView`, `TerminalSessions`, `TerminalPanel` |
 | `workspace/` | The open documents and the panes around them | `TabWorkspace`, `DocumentTabBar`, `DiffView`, `FindBar`, `ProcessesPanel`, `BottomPanel`, `OutputPanel`, `ProblemsPanel` |
 | `services/` | Programs the project runs: autocomplete, syntax checks, menu commands | `CompletionSession`, `CompletionController`, `SyntaxRunner`, `SyntaxController`, `CommandRunner`, `CommandController` |
 | `explorer/` | The folder tree and file icons | `ExplorerPanel`, `ExplorerModel`, `FolderWatch`, `FileIconTheme`, `IconThemes`, `TemplateDialog` |
 | `git/` | Source control | `GitTypes`, `GitParse`, `GitDiscovery`, `GitClient`, `SourceControl`, `SourceControlPanel`, `GitController` |
-| `agent/` | The Agent Client Protocol and the Agent panel | `JsonRpc`, `AcpTypes`, `AgentPermissions.h`, `AgentPolicy`, `AgentSession`, `AgentTerminals`, `AgentHost`, `AgentController`, `AgentPanel` |
+| `agent/` | The Agent Client Protocol, the window's agents, the Agent panel, and the agent graph | `JsonRpc`, `AcpTypes`, `AgentPermissions.h`, `AgentPolicy`, `AgentRoster`, `AgentSession`, `AgentTerminals`, `AgentHost`, `AgentController`, `AgentHub`, `AgentPanel`, `AgentDock`, `AgentGraphView` |
 | `app/` | The windows. A window builds every module and connects them | `main.cpp`, `WindowManager`, `MainWindow`, `ChromeStyle`, `Actions`, `TitleBar`, `SingleInstance`, `OpenWith` |
 
 `scripts/`, `resources/`, `packaging/`, `tests/`, and `third_party/` are described in the [README](../README.md).
@@ -70,10 +70,10 @@ The rules the diagram stands for:
 2. **`io/`, `process/`, and `syntax/` include nothing above themselves.** They are what the tests build without a window.
 3. **A feature may use `workspace/`.** The agent, the completion controller, and git all act on the open documents, and that is what `TabWorkspace` is.
 4. **One feature including another is allowed when it is constructed with it, and is written down here.** There are three:
-   - `agent/AgentHost` uses `git/SourceControl` and `terminal/TerminalPanel`, because the agent can ask for git status and the terminal's text.
+   - `agent/AgentHost` uses `git/SourceControl` and `terminal/TerminalSessions`, because the agent can ask for git status, read a terminal, and type into one. `services/CommandController` uses `TerminalSessions` too, for `${terminal}`.
    - `explorer/ExplorerPanel` uses `git/GitTypes.h` for the change badge it draws. `MainWindow` carries the badges from `GitController` to the explorer, so `git/` does not include `explorer/`.
    - `project/ProjectCommands.h` uses `agent/AgentPermissions.h`, a header of two enums and a struct with no code behind it, because an `agents` entry carries permissions.
-5. **Inside a feature folder, the files with no widgets include only the modules below the features.** In `agent/` that is the protocol, the policy, the session, and its terminals; in `git/` the parsers, the search, and the client; in `project/` everything but `TrustBar` and `ProjectController`. These are the parts the tests link.
+5. **Inside a feature folder, the files with no widgets include only the modules below the features.** In `agent/` that is the protocol, the policy, the roster, the session, and its terminals; in `git/` the parsers, the search, and the client; in `project/` everything but `TrustBar` and `ProjectController`. These are the parts the tests link.
 
 `CMakeLists.txt` builds a static library for each module from `io/` to `workspace/` and for `explorer/`, and one for the widget-free part of `agent/`, `git/`, and `project/`. A library links only the libraries it may include, so a `.cpp` in one of them that reaches upward fails to link. The controllers and panels of those three features, and all of `services/`, are compiled into the application with `app/`; for them the diagram is kept by review.
 
@@ -105,6 +105,10 @@ flowchart LR
 A feature that shows rows on the Processes page registers its key prefix with `ProcessRouter`, with what Cancel and Reload do, and names its key with a function on its runner (`SyntaxRunner::keyFor`, `CommandRunner::keyFor`, `CompletionSession::key`, `AgentSession::key`). `MainWindow` does not parse keys.
 
 There can be several windows ([decision 0023](decisions/0023-several-windows.md)). `WindowManager` owns them and what they share: the `LanguageRegistry`, the themes, the installed icon themes, the application-wide choices in the settings (theme, line numbers, hex columns, Remember Unsaved Edits), and the `SessionStore` with its snapshot timer. A `MainWindow` owns everything else: its orchestrator, tabs, panels, and controllers. A window never reaches into another window; a choice that applies to all of them goes to the manager, which tells each. A window's folder, geometry, panels, and tabs are a `WindowSession` in the session file, not settings.
+
+The agent is the one feature with several sessions at once. `AgentHub` stands where a controller does for the others: `MainWindow` holds it, and it makes a session, a host, a controller, and a panel for each agent ([decision 0027](decisions/0027-several-agents-per-window.md)). `AgentDock` shows those panels as tabs. A feature's own page among the document tabs, such as the agent graph, is shown with `TabWorkspace::showToolPage`.
+
+A window's shells belong to its `TerminalSessions`, not to the widget that shows them ([decision 0024](decisions/0024-shells-belong-to-the-window.md)). The Terminal panel and the tab strip each show `TerminalView`s and report what the user did; `MainWindow` carries a view from one to the other.
 
 The project is the one thing every feature takes part in. `ProjectController` reads the `.crlf` files and announces the result twice: `loaded`, with the settings that only change what is shown, and `executablesChanged`, with what may run. `MainWindow::applyProject` and `applyExecutables` hand each part to its feature.
 

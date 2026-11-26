@@ -129,4 +129,15 @@ bool isDistroRoot(const QString &windowsPath)
     return location.valid() && location.path == QLatin1String("/");
 }
 
+QString inDistro(const QString &windowsPath)
+{
+    const LinuxPath converted = toLinux(windowsPath);
+    if (converted.valid())
+        return converted.path;
+    const QString clean = QDir::fromNativeSeparators(windowsPath);
+    if (clean.size() >= 3 && clean.at(1) == QLatin1Char(':'))
+        return QStringLiteral("/mnt/") + clean.at(0).toLower() + clean.mid(2);
+    return windowsPath;
+}
+
 } // namespace WslPath

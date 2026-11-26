@@ -20,10 +20,11 @@ QString errorText(const RpcMessage &response)
 
 } // namespace
 
-AgentSession::AgentSession(QObject *parent)
+AgentSession::AgentSession(int id, QObject *parent)
     : QObject(parent)
+    , m_id(id)
     , m_process(new JsonLineProcess(key(), this))
-    , m_terminals(new AgentTerminals(this))
+    , m_terminals(new AgentTerminals(terminalKeyPrefix() + QString::number(id) + QLatin1Char(':'), this))
 {
     qRegisterMetaType<AgentUpdate>();
     qRegisterMetaType<AgentRequest>();
@@ -76,6 +77,7 @@ void AgentSession::start(const AgentLaunch &launch)
     reset();
     m_name = launch.name;
     m_workingDirectory = launch.workingDirectory;
+    m_scope = launch.scope;
     m_process->start(launch.command, launch.workingDirectory, launch.variables,
                      QStringLiteral("agent:") + launch.name);
 }
@@ -160,6 +162,11 @@ void AgentSession::killTerminal(const QString &terminalId)
     m_terminals->kill(terminalId);
 }
 
+void AgentSession::killTerminals()
+{
+    m_terminals->killAll();
+}
+
 void AgentSession::call(const QString &method, const QJsonObject &params, Handler handler)
 {
     const int id = ++m_nextId;
@@ -225,7 +232,7 @@ void AgentSession::takeRequest(const RpcMessage &request)
         return;
     }
     QJsonObject params = request.params;
-    for (const char *key : {"path", "cwd"}) {
+    for (const char *key : {"path", "cwd", "scope"}) {
         const QString path = params.value(QLatin1String(key)).toString();
         if (!path.isEmpty())
             params.insert(QLatin1String(key), editorPath(m_workingDirectory, path));
@@ -248,8 +255,15 @@ void AgentSession::initialized(const RpcMessage &response)
                             .toObject()
                             .value(QLatin1String("embeddedContext"))
                             .toBool();
-    call(QStringLiteral("session/new"),
-         {{QStringLiteral("cwd"), agentPath(m_workingDirectory, m_workingDirectory)}, {QStringLiteral("mcpServers"), QJsonArray()}},
+    QJsonObject params{{QStringLiteral("cwd"), agentPath(m_workingDirectory, m_workingDirectory)},
+                       {QStringLiteral("mcpServers"), QJsonArray()}};
+    // ACP keeps _meta for a client's own fields. An agent that does not
+    // know this one is still held to the scope for what it asks the editor.
+    if (!m_scope.isEmpty()) {
+        const QJsonObject crlf{{QStringLiteral("scope"), agentPath(m_workingDirectory, m_scope)}};
+        params.insert(QLatin1String("_meta"), QJsonObject{{QStringLiteral("crlf"), crlf}});
+    }
+    call(QStringLiteral("session/new"), params,
          [this](const RpcMessage &created) { sessionCreated(created); });
 }
 

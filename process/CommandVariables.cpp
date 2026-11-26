@@ -9,25 +9,16 @@
 
 namespace {
 
-QString linuxPath(const QString &windowsPath)
+// `name` matches letters only, as in ${file}.
+const QRegularExpression &token()
 {
-    if (windowsPath.isEmpty())
-        return windowsPath;
-    const WslPath::LinuxPath converted = WslPath::toLinux(windowsPath);
-    if (converted.valid())
-        return converted.path;
-    // The file lives on a Windows drive. The distro sees it under /mnt.
-    const QString clean = QDir::fromNativeSeparators(windowsPath);
-    if (clean.size() >= 3 && clean.at(1) == QLatin1Char(':'))
-        return QStringLiteral("/mnt/") + clean.at(0).toLower() + clean.mid(2);
-    return windowsPath;
+    static const QRegularExpression expression(QStringLiteral("\\$\\{([A-Za-z]+)\\}"));
+    return expression;
 }
 
-} // namespace
-
-QString expandCommand(const QString &command, const CommandVariables &vars)
+QHash<QString, QString> valuesOf(const CommandVariables &vars)
 {
-    const QHash<QString, QString> values = {
+    return {
         {QStringLiteral("file"), vars.file},
         {QStringLiteral("fileName"), vars.fileName},
         {QStringLiteral("fileBase"), vars.fileBase},
@@ -46,32 +37,56 @@ QString expandCommand(const QString &command, const CommandVariables &vars)
         {QStringLiteral("programDir"), vars.programDir},
         {QStringLiteral("appDir"), vars.appDir},
     };
+}
 
-    static const QRegularExpression token(QStringLiteral("\\$\\{([A-Za-z]+)\\}"));
+} // namespace
+
+QString expandCommand(const QString &command, const CommandVariables &vars)
+{
+    return expandNames(command, valuesOf(vars));
+}
+
+QString expandNames(const QString &text, const QHash<QString, QString> &values)
+{
     QString result;
     int cursor = 0;
-    QRegularExpressionMatchIterator matches = token.globalMatch(command);
+    QRegularExpressionMatchIterator matches = token().globalMatch(text);
     while (matches.hasNext()) {
         const QRegularExpressionMatch match = matches.next();
-        result += QStringView(command).mid(cursor, int(match.capturedStart()) - cursor);
+        result += QStringView(text).mid(cursor, int(match.capturedStart()) - cursor);
         const auto found = values.constFind(match.captured(1));
         result += found == values.cend() ? match.captured(0) : *found;
         cursor = int(match.capturedEnd());
     }
-    result += QStringView(command).mid(cursor);
+    result += QStringView(text).mid(cursor);
     return result;
+}
+
+QSet<QString> namesIn(const QString &text)
+{
+    QSet<QString> names;
+    QRegularExpressionMatchIterator matches = token().globalMatch(text);
+    while (matches.hasNext())
+        names.insert(matches.next().captured(1));
+    return names;
+}
+
+bool isCommandVariable(const QString &name)
+{
+    static const QHash<QString, QString> names = valuesOf(CommandVariables());
+    return names.contains(name);
 }
 
 CommandVariables launchVariables(CommandVariables vars, const QString &workingDirectory)
 {
     vars.cwd = workingDirectory;
-    const WslPath::LinuxPath inDistro = WslPath::toLinux(workingDirectory);
-    if (!inDistro.valid())
+    const WslPath::LinuxPath distro = WslPath::toLinux(workingDirectory);
+    if (!distro.valid())
         return vars;
     for (QString *path : {&vars.file, &vars.fileDir, &vars.project, &vars.folder, &vars.buffer, &vars.terminal,
                           &vars.programDir, &vars.appDir})
-        *path = linuxPath(*path);
-    vars.cwd = inDistro.path;
+        *path = WslPath::inDistro(*path);
+    vars.cwd = distro.path;
     return vars;
 }
 

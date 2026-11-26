@@ -12,8 +12,9 @@ constexpr Qt::CaseSensitivity kPathCase = Qt::CaseSensitive;
 
 } // namespace
 
-AgentPolicy::AgentPolicy(const QString &root, const AgentPermissions &permissions)
+AgentPolicy::AgentPolicy(const QString &root, const AgentPermissions &permissions, const QString &scope)
     : m_root(QDir::cleanPath(QDir::fromNativeSeparators(root)))
+    , m_scope(scope.isEmpty() ? QString() : QDir::cleanPath(QDir::fromNativeSeparators(scope)))
     , m_permissions(permissions)
 {
 }
@@ -27,18 +28,41 @@ QString AgentPolicy::resolve(const QString &path) const
 bool AgentPolicy::inside(const QString &path) const
 {
     const QString clean = resolve(path);
-    return clean.compare(m_root, kPathCase) == 0 || clean.startsWith(m_root + QLatin1Char('/'), kPathCase);
+    return clean.compare(folder(), kPathCase) == 0 || clean.startsWith(folder() + QLatin1Char('/'), kPathCase);
+}
+
+bool AgentPolicy::canGrant(AgentAction action, const QString &path) const
+{
+    return inside(path) && !(scoped() && action == AgentAction::Terminal);
 }
 
 AgentAccess AgentPolicy::decide(AgentAction action, const QString &path) const
 {
-    AgentAccess access = action == AgentAction::Read    ? m_permissions.read
-                         : action == AgentAction::Write ? m_permissions.write
-                                                        : m_permissions.terminal;
+    return decide(action, path, m_autopilot);
+}
+
+bool AgentPolicy::unattended(AgentAction action, const QString &path) const
+{
+    return decide(action, path, m_autopilot) == AgentAccess::Allow
+           && decide(action, path, false) != AgentAccess::Allow;
+}
+
+AgentAccess AgentPolicy::decide(AgentAction action, const QString &path, bool autopilot) const
+{
+    AgentAccess access = action == AgentAction::Read       ? m_permissions.read
+                         : action == AgentAction::Write    ? m_permissions.write
+                         : action == AgentAction::Terminal ? m_permissions.terminal
+                                                           : m_permissions.agents;
     if (access == AgentAccess::Deny)
         return access;
     const bool within = inside(path);
-    if (within && m_granted.contains(int(action)))
+    if (scoped()) {
+        if (!within && (action == AgentAction::Read || action == AgentAction::Write))
+            return AgentAccess::Deny;
+        if (action == AgentAction::Terminal)
+            return AgentAccess::Ask;
+    }
+    if (within && (m_granted.contains(int(action)) || (autopilot && action == AgentAction::Terminal)))
         return AgentAccess::Allow;
     if (!within && access == AgentAccess::Allow)
         return AgentAccess::Ask;

@@ -65,13 +65,13 @@ A file that is not JSON, or that is neither an array nor an object, is skipped. 
 
 A workspace file can name programs that start on their own: `syntax`, `autocomplete`, and an agent while the Agent panel is open, and it can bind a menu command to a function key. Those lines are a shell command. Trust decides whether they run. The decision is kept in the editor's settings, keyed by the project root, and a `<name>.crlf` file cannot set it. `indent`, `hide`, `icons`, `groups`, `navigation`, and `git` apply either way.
 
-An entry is held until the folder is trusted when it came from a workspace file. An entry inherited from `application.crlf` runs, unless a path in its command names a script inside the project (`.py`, `.sh`, `.cmd`, `.bat`, or `.ps1`) or names `.crlf/rules` while that directory exists. A command that only uses `${programDir}` or `${appDir}` is the application file's program, and it runs. With no project root, nothing is held.
+An entry is held until the folder is trusted when it came from a workspace file, or when its command uses a variable a workspace file defines. An entry inherited from `application.crlf` runs, unless a path in its command names a script inside the project (`.py`, `.sh`, `.cmd`, `.bat`, or `.ps1`) or names `.crlf/rules` while that directory exists. A command that only uses `${programDir}` or `${appDir}` is the application file's program, and it runs. With no project root, nothing is held.
 
 While the folder is held, syntax and autocomplete stay off, a held agent is left out of the Agent panel, and a held command's function key is not bound. Choosing that command opens the review instead of starting it.
 
 The first time a folder has something to hold, a bar says "This folder defines scripts that run on open." Review lists each held command and the scripts pinned for it. Trust stores that pin and starts the services. Stay restricted stores the refusal and hides the bar; the services stay off. File > Workspace Scripts opens the review again, including after the folder was trusted or left restricted.
 
-The pin is read on a background thread. The window does not wait for it, and until that read finishes the folder's scripts stay off. The pin is the unexpanded command line of each held entry, plus its working directory, a command's function key and editor output, and an agent's permissions. `${file}` and the other variables are filled in at launch, so they are not part of the pin. Each project script the line names also pins every `.py`, `.sh`, `.cmd`, `.bat`, and `.ps1` file under that script's directory, including subdirectories. A script in the project root pins only the scripts beside it, so a folder such as `.pnpm-store` is not walked at startup. `node_modules`, `.pnpm-store`, `.git`, `dist`, `bin`, `obj`, `build`, `target`, and `__pycache__` are never walked, and `.crlf/keys`, `.crlf/data`, and `.crlf/rules` are skipped. A command that names no project script, such as `cmake --build build`, pins its command line only, and the review says so. Rule files are read by the agent and are not hashed.
+The pin is read on a background thread. The window does not wait for it, and until that read finishes the folder's scripts stay off. The pin is the command line of each held entry with the files' own [`variables`](#variables) filled in and the editor's names left as written, plus its working directory, a command's function key and editor output, and an agent's permissions. `${file}` and the other variables are filled in at launch, so they are not part of the pin. Each project script the line names also pins every `.py`, `.sh`, `.cmd`, `.bat`, and `.ps1` file under that script's directory, including subdirectories. A script in the project root pins only the scripts beside it, so a folder such as `.pnpm-store` is not walked at startup. `node_modules`, `.pnpm-store`, `.git`, `dist`, `bin`, `obj`, `build`, `target`, and `__pycache__` are never walked, and `.crlf/keys`, `.crlf/data`, and `.crlf/rules` are skipped. A command that names no project script, such as `cmake --build build`, pins its command line only, and the review says so. Rule files are read by the agent and are not hashed.
 
 Trust holds while the pin still matches. A pull that changes a command line, a permission, a pinned script, or adds a script in a pinned directory brings the bar back and names what changed. The new bytes do not run until Trust is chosen again. A script the command already calls from outside that directory is not in the pin. The same check runs again immediately before the process starts, so a watched script cannot restart into bytes that no longer match.
 
@@ -86,6 +86,7 @@ The files are merged as JSON, in order, and the result is read as one file. The 
 | `hide` | The union of every file's list |
 | `icons` | `theme` comes from the first file that sets it. `rules` are joined |
 | `indent` | `style`, `size`, and `keep` each come from the first file that sets them. `types` are joined, and the first matching type still wins |
+| `variables` | Each name comes from the first file that defines it, so a workspace file changes one value and keeps the rest |
 | Any other key | Taken whole from the first file that has it. That covers `syntax`, `autocomplete`, `git`, `navigation`, `externalNavigation`, `unlimitedLog`, and every key the editor does not know |
 | `inherit` | Read from the first workspace file that has it. It is not part of the result |
 
@@ -155,7 +156,7 @@ Two application files ship with the editor.
 
 `application.crlf` as shipped (`resources/default.crlf` in this repository) has:
 
-- **Four agents**, Claude, GPT, Grok, and Local, each running the shipped `${programDir}/scripts/agent/crlf_agent.py`. Each has a `windows` command line that starts `python` and a `wsl` one that starts `python3`. Claude, GPT, and Grok read their key from `${appDir}/keys/anthropic`, `${appDir}/keys/openai`, and `${appDir}/keys/xai`; Local talks to Ollama and needs none. Each reads the workspace's rules and then the application's, and `${appDir}/prices.json`. It reports the session's context use and estimated cost from the list of models that ships beside the script, `models.json`, with `prices.json` read over it for the figures you want to differ; see [agent-tools.md](agent-tools.md#usage-and-prices). The shipped `prices.json` lists no models. An agent works once its key file exists. The model names are examples to replace with the ones the account offers.
+- **Five agents**, Claude, GPT, Grok, Local, and Orchestrator, each running the shipped `${programDir}/scripts/agent/crlf_agent.py`. Orchestrator is Claude started with `--orchestrator`, so its conversations begin with Orchestrate on and it can start the others as workers; the others get the same for one conversation from the Orchestrate check box in the Agent panel. See [agent.md](agent.md#orchestration). Each has a `windows` command line that starts `python` and a `wsl` one that starts `python3`. Claude and Orchestrator, GPT, and Grok read their key from `${appDir}/keys/anthropic`, `${appDir}/keys/openai`, and `${appDir}/keys/xai`; Local talks to Ollama and needs none. Each reads the workspace's rules and then the application's, and the price list the file names once, as the variable `prices`: `${appDir}/prices.json`. A workspace that inherits the file points every agent at another list by defining `prices` itself; see [Variables](#variables). It reports the session's context use and estimated cost from the list of models that ships beside the script, `models.json`, with `prices.json` read over it for the figures you want to differ; see [agent-tools.md](agent-tools.md#usage-and-prices). The shipped `prices.json` lists no models. An agent works once its key file exists. The model names are examples to replace with the ones the account offers.
 - **`syntax` and `autocomplete`**, running the shipped `syntax.sh` and `autocomplete.sh` with `bash`. The scripts are bash scripts, so only a `wsl` command line is given: they run for a project inside a WSL distro, and in a Windows folder neither starts. Neither lists its scripts under `watch`, which does not take variables; Reload on the Processes page reads an edited script again.
 - **No menu commands.**
 
@@ -187,6 +188,8 @@ A workspace replaces the application settings unless one of its files sets `inhe
 | `false`, an empty array, or left out | Nothing |
 
 Whatever is taken is merged last, by the rules above. A list from `application.crlf` follows the workspace's, the workspace wins a shared name, and a key the workspace already has is the workspace's.
+
+The application file's `variables` come with whatever is taken, whether or not the array names them, because its entries are written with them. A workspace file that defines the same name still wins.
 
 Everything:
 
@@ -275,14 +278,15 @@ A dialog names the folder and has one check box, Replace existing files, which i
 | The workspace's own settings | Created empty, only when the folder has no other `<name>.crlf` file | `workspace.crlf` |
 | Scripts | The install folder's `scripts`, then the application's `.crlf/scripts` | `.crlf/scripts/` |
 | Rules | The application's `.crlf/rules` | `.crlf/rules/` |
+| Price list | The application's `.crlf/prices.json`, when there is one | `.crlf/prices.json` |
 | Keys | Never copied | |
 
-- **The copied `application.crlf`** is the text of the active application file with three paths replaced: `${programDir}/scripts` and `${appDir}/scripts` become `.crlf/scripts`, and `${appDir}/rules` becomes `.crlf/rules`. The copy then runs the copied scripts. `${appDir}/keys` is left as written.
+- **The copied `application.crlf`** is the text of the active application file with four paths replaced: `${programDir}/scripts` and `${appDir}/scripts` become `.crlf/scripts`, `${appDir}/rules` becomes `.crlf/rules`, and `${appDir}/prices.json` becomes `.crlf/prices.json` when the price list was there to copy. The copy then runs the copied scripts and reads the copied prices. `${appDir}/keys` is left as written.
 - **How the two files combine.** `workspace.crlf` is read first and `application.crlf` after it, as [Which files are in use](#which-files-are-in-use) describes. Put the workspace's own settings in `workspace.crlf`; what it sets wins, and the copy supplies the rest. Neither sets `inherit`, so the application folder's file no longer applies to this folder.
-- **What the replacement misses.** Only those three spellings, with forward slashes, are replaced; `${programDir}\\scripts` is not. The new paths are relative to the working directory, so an entry with its own `cwd` no longer finds its script. Edit such an entry by hand.
+- **What the replacement misses.** Only those four spellings, with forward slashes, are replaced; `${programDir}\\scripts` is not. The new paths are relative to the working directory, so an entry with its own `cwd` no longer finds its script. Edit such an entry by hand.
 - **`workspace.crlf` and the workspace's other settings files** are never replaced or edited, with the box on or off.
 - **An application script replaces a shipped one** of the same relative path. Folders named `__pycache__` are not copied.
-- **Replace existing files off.** An `application.crlf`, script, or rule file already in the workspace is skipped.
+- **Replace existing files off.** An `application.crlf`, script, rule file, or price list already in the workspace is skipped.
 - **Replace existing files on.** Those files are overwritten with the application's copies. A file only the workspace has is left alone. Nothing is deleted.
 - **Keys stay behind** because a workspace is usually a git repository, and a copied key could be committed.
 
@@ -345,6 +349,7 @@ An object is the full file. `commands` is the same list. Every other key below i
 
 | Key | Type | When it is left out | Section |
 |---|---|---|---|
+| `variables` | object: each name a string | No names beyond the editor's own | [Variables](#variables) |
 | `commands` | array of objects | No menu commands | [Commands](#commands) |
 | `groups` | array of objects | No virtual folders | [Virtual folders](#virtual-folders) |
 | `inherit` | `true`, or an array of key names | `application.crlf` is not merged in | [inherit](#inherit) |
@@ -355,13 +360,45 @@ An object is the full file. `commands` is the same list. Every other key below i
 | `externalNavigation` | boolean | `true` | [Navigation](#navigation) |
 | `syntax` | object: `enabled`, `command`, `cwd`, `watch`. Or a boolean | Off | [Syntax and autocomplete](#syntax-and-autocomplete) |
 | `autocomplete` | object: `enabled`, `command`, `cwd`, `watch`. Or a boolean | Off | [Syntax and autocomplete](#syntax-and-autocomplete) |
-| `agents` | array of objects: `name`, `command`, `cwd`, `watch`, `permissions` | The Agent panel has nothing to start | [Agents](#agents) |
+| `agents` | array of objects: `name`, `command`, `cwd`, `watch`, `scope`, `permissions` | The Agent panel has nothing to start | [Agents](#agents) |
 | `unlimitedLog` | boolean | `false` | [Process logs](#process-logs) |
 | `git` | object: `enabled`, `depth`. Or a boolean | Off | [Source control](#source-control) |
 
 A value of the wrong type is read as if the key were left out. JSON has no comments, so this document is where the files are explained.
 
 `workspace.crlf` at the root of this repository uses every key except `inherit` and is the file CRLF reads when this folder is open. Its `syntax` and `autocomplete` entries carry the right commands and are switched off, because the scripts need `bash` and a C++ toolchain (`clang`, `clangd`) that a Windows checkout does not have.
+
+## Variables
+
+`variables` gives a value a name, so that a path or a model written in several command lines is written once, and so that a workspace can change it without repeating those lines.
+
+```json
+{
+  "variables": { "prices": "${appDir}/prices.json" },
+  "agents": [
+    { "name": "GPT", "command": "python agent.py --prices \"${prices}\"" }
+  ]
+}
+```
+
+A workspace that inherits that file and keeps its own price list changes the one value:
+
+```json
+{
+  "inherit": true,
+  "variables": { "prices": ".crlf/prices.json" }
+}
+```
+
+- **Where a name is filled in.** In `command`, for `commands`, `syntax`, `autocomplete`, and `agents`. Not in `cwd`, `watch`, `scope`, or any other key.
+- **Names** are letters only, as `${name}` is matched. A name the editor already has, such as `file` or `appDir`, cannot be defined: the entry is ignored and the editor's value stands. [commands.md](commands.md#variables) lists those.
+- **Values** are strings. A value may use the editor's own names, such as `${appDir}` or `${project}`; they are filled in when the command starts, and become Linux paths in a WSL distro as usual. A value is not read again for the file's own names, so one variable cannot be built from another.
+- **Which file wins.** The first file to define a name, in the order the files are read, as for every other key.
+- **When.** The names are filled in as the files are read, not when a command starts. The command line the Processes page, the workspace review, and the trust pin show is the filled-in one.
+- **Trust.** A command line that uses a name a workspace file defines is treated as the workspace's, even when the entry itself is in `application.crlf`: it is held until the folder is trusted, and changing the value brings the trust bar back. Otherwise a workspace could put any text into a line the application file is trusted to run.
+- **A name nobody defines** is left as written, for the shell.
+
+The reason for each of these is in [decision 0030](decisions/0030-variables-are-filled-in-when-the-file-is-read.md).
 
 ## Commands
 
@@ -396,7 +433,7 @@ Each entry needs `name` and `command`. An entry missing either is skipped. A sec
 
 Format replaces the focused editor and does not write the file. Build runs in the `build` directory under the project root and sits on Tools, then Build. F5 starts it. A second `"key": "F5"` later in the merged list is ignored.
 
-`${name}` matches letters only, as in `${file}`. `${file-name}` is not a variable. A name this program does not know is left in the string for the shell. The names are listed in [commands.md](commands.md). `${buffer}` and `${terminal}` are paths to files written for that launch: the focused editor's text, including unsaved edits, and the current terminal's plain text. The same substitution is used for `syntax` and `autocomplete`.
+`${name}` matches letters only, as in `${file}`. `${file-name}` is not a variable. A name this program does not know, and no file defines under [`variables`](#variables), is left in the string for the shell. The editor's names are listed in [commands.md](commands.md). `${buffer}` and `${terminal}` are paths to files written for that launch: the focused editor's text, including unsaved edits, and the plain text of the terminal last used. The same substitution is used for `syntax` and `autocomplete`.
 
 On Windows, a working directory under `\\wsl.localhost` or `\\wsl$` runs the command through `wsl.exe` in that distro, and the path variables are Linux paths there. Any other Windows directory runs through `cmd.exe /d /s /c`. See [Windows and WSL](#windows-and-wsl).
 
@@ -569,13 +606,15 @@ The first sets `enabled` and leaves `command` empty. The second has a command an
 | `command` | Required. Shell command, as a string or as an object with `windows` and `wsl`, with `${name}` filled in when the agent starts |
 | `cwd` | The session's working directory, relative to the project root. The default is that folder. The agent may read and write inside it without leaving the permissions below |
 | `watch` | Array of file paths, relative to `cwd`. Saving one starts a new session |
-| `permissions` | Object with `read`, `write`, and `terminal`, each `allow`, `ask`, `review`, or `deny` |
+| `scope` | A folder, relative to `cwd`, that the agent is held to: it is refused files outside it, and every command it wants to run asks. See [agent.md](agent.md#scopes). An entry whose scope is not inside `cwd` is left out |
+| `permissions` | Object with `read`, `write`, `terminal`, and `agents`, each `allow`, `ask`, `review`, or `deny` |
 
 | Permission | Default | Covers |
 |---|---|---|
-| `read` | `allow` | Reading files, the open files, problems, git status, and the terminal's text |
+| `read` | `allow` | Reading files, the open files, problems, git status, the list of your terminals, and a terminal's text |
 | `write` | `review` | Writing a file, and deleting one. `review` shows the change and waits for Accept; a deletion shows a card with Allow and Reject |
-| `terminal` | `ask` | Running a command, and typing into your terminal |
+| `terminal` | `ask` | Running a command, and typing into one of your terminals. Always Allow on either card allows both for the session. [Autopilot](agent.md#autopilot), which only the user switches on, allows both while it is on; `deny` makes it unavailable. An agent with a `scope` always asks |
+| `agents` | `ask` | Starting another agent as a worker. See [agent.md](agent.md#orchestration) |
 
 A path outside `cwd` always asks, even when the setting is `allow`.
 

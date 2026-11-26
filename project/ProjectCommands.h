@@ -77,8 +77,11 @@ struct ServiceSettings
     QString command;
     QString workingDirectory;
     QStringList watch;
-    // The command was defined by a workspace file, not by application.crlf.
+    // The command was defined by a workspace file, not by application.crlf,
+    // or its line was filled in from a variable a workspace file defines.
     bool workspaceOrigin = false;
+    // The command names a variable that a workspace file defines.
+    bool workspaceVariable = false;
 };
 
 // One entry of `agents`: an Agent Client Protocol program the Agent panel can
@@ -89,6 +92,9 @@ struct AgentSettings
     QString name;
     ServiceSettings process;
     AgentPermissions permissions;
+    // `scope`: the folder the agent is held to, absolute and inside
+    // `workingDirectory`. Empty when the entry has none.
+    QString scope;
     // The entry was defined by a workspace file, not by application.crlf.
     bool workspaceOrigin = false;
 };
@@ -121,8 +127,11 @@ struct ProjectCommand
     QStringList menu;
     QKeySequence key;
     bool outputToEditor = false;
-    // The entry was defined by a workspace file, not by application.crlf.
+    // The entry was defined by a workspace file, not by application.crlf,
+    // or its line was filled in from a variable a workspace file defines.
     bool workspaceOrigin = false;
+    // The command names a variable that a workspace file defines.
+    bool workspaceVariable = false;
 };
 
 // Every <name>.crlf file in a project root is a settings file. The folder

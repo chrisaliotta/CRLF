@@ -123,7 +123,15 @@ SourceControlPanel QTreeWidget::item:selected { background: %6; }
 SourceControlPanel QPlainTextEdit { background: %7; color: %2; border: 1px solid %3; border-radius: 6px; padding: 2px; }
 SourceControlPanel QComboBox { background: %7; color: %2; border: 1px solid %3; border-radius: 6px; padding: 2px 8px; }
 SourceControlPanel QComboBox QAbstractItemView { background: %1; color: %2; selection-background-color: %6; }
-AgentPanel { background: %1; }
+AgentPanel, #agentDock, #agentGraph { background: %1; }
+#agentDock QToolButton, #agentGraph QToolButton { border: none; border-radius: 4px; background: transparent; color: %2; padding: 2px 6px; }
+#agentDock QToolButton:hover, #agentGraph QToolButton:hover { background: %4; }
+#agentDock QToolButton:pressed, #agentGraph QToolButton:pressed { background: %5; }
+#agentDock QToolButton:disabled, #agentGraph QToolButton:disabled { color: %3; }
+#agentDock QToolButton::menu-indicator { image: none; }
+#agentGraph QLabel { color: %9; }
+#agentTabs QTabBar::tab { padding: 4px 10px; margin: 2px 1px 0 1px; }
+#agentScope { color: %9; padding: 0 12px; }
 #agentTitle { color: %2; font-weight: bold; padding: 0 4px; }
 #agentStatus, #agentUsage { color: %9; padding: 0 12px; }
 AgentPanel QTextBrowser { background: %7; color: %2; border: none; padding: 6px 10px; }
@@ -131,6 +139,11 @@ AgentPanel QPlainTextEdit { background: %7; color: %2; border: 1px solid %3; bor
 AgentPanel QToolButton { border: none; border-radius: 4px; background: transparent; color: %2; padding: 2px 6px; }
 AgentPanel QToolButton:hover { background: %4; }
 AgentPanel QToolButton:pressed, AgentPanel QToolButton:checked { background: %5; }
+#agentAutopilot:checked, #autopilotIndicator { background: %10; color: %7; }
+#agentAutopilot:disabled { color: %3; }
+#agentAutopilotBar QLabel { color: %10; }
+#autopilotIndicator { border: none; border-radius: 4px; padding: 0 8px; font-weight: bold; }
+#agentChip { background: %7; border: 1px solid %3; border-radius: 9px; padding: 1px 8px; }
 #agentOptionLabel { color: %9; }
 AgentPanel QComboBox { background: %7; color: %2; border: 1px solid %3; border-radius: 6px; padding: 2px 8px; }
 AgentPanel QComboBox QAbstractItemView { background: %1; color: %2; selection-background-color: %6; }
@@ -166,5 +179,8 @@ CodeEditor QScrollBar[expanded="true"]::handle:horizontal { margin: 1px; border-
 )")
         .arg(chrome.name(), theme.foreground.name(), border.name(), rgbaString(hover),
              rgbaString(pressed), theme.selection.name(), theme.background.name(),
-             rgbaString(scrollHandle), theme.gutterForeground.name());
+             rgbaString(scrollHandle), theme.gutterForeground.name())
+        // The multi-argument overload stops at nine. Autopilot is drawn in
+        // the theme's warning color.
+        .arg(theme.diagnosticWarning.name());
 }

@@ -16,7 +16,7 @@ class ProcessRouter;
 class QMenu;
 class QMenuBar;
 class TabWorkspace;
-class TerminalPanel;
+class TerminalSessions;
 
 // The project's menu commands: puts each one on the menu path it names,
 // starts it with the focused document's variables, and keeps its Output log
@@ -34,7 +34,7 @@ public:
     using Allowed = std::function<bool(const QString &name)>;
 
     CommandController(CommandRunner *runner, ProcessOrchestrator *orchestrator, TabWorkspace *tabs,
-                      OutputPanel *output, TerminalPanel *terminal, QMenuBar *menuBar, QMenu *runMenu,
+                      OutputPanel *output, TerminalSessions *terminals, QMenuBar *menuBar, QMenu *runMenu,
                       ProcessRouter *router, Variables variables, Allowed allowed, QObject *parent = nullptr);
 
     // The project's `commands`. `held` says whether an entry's function key
@@ -54,7 +54,7 @@ private:
     ProcessOrchestrator *m_orchestrator;
     TabWorkspace *m_tabs;
     OutputPanel *m_output;
-    TerminalPanel *m_terminal;
+    TerminalSessions *m_terminals;
     QMenuBar *m_menuBar;
     QMenu *m_runMenu;
     Variables m_variables;

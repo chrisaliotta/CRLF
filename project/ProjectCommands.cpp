@@ -2,11 +2,13 @@
 
 #include "process/CommandVariables.h"
 #include "project/ProjectMerge.h"
+#include "io/PathCompare.h"
 #include "io/WslPath.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -38,7 +40,48 @@ QStringList menuPath(const QJsonValue &value)
     return path;
 }
 
-void readCommands(Project &project, const QJsonArray &entries, const QString &directory)
+// The names a project's files define under `variables`, and which of them
+// a workspace file defined. A command line is filled in from them here, as
+// the files are read, so that what is reviewed, pinned, and started is the
+// line as it will run. The application's own ${...} names are left in it
+// for the launch to fill in.
+struct Variables
+{
+    QHash<QString, QString> values;
+    QSet<QString> workspace;
+};
+
+// `merged` is every file's settings and `workspace` the workspace files'
+// alone. A name is letters only, as ${name} is matched, and cannot be one
+// of the application's own. A value is a string.
+Variables readVariables(const QJsonObject &merged, const QJsonObject &workspace)
+{
+    static const QRegularExpression letters(QStringLiteral("^[A-Za-z]+$"));
+    Variables variables;
+    const QJsonObject defined = merged.value(QLatin1String("variables")).toObject();
+    for (auto variable = defined.constBegin(); variable != defined.constEnd(); ++variable) {
+        if (variable.value().isString() && letters.match(variable.key()).hasMatch()
+            && !isCommandVariable(variable.key()))
+            variables.values.insert(variable.key(), variable.value().toString());
+    }
+    const QStringList own = workspace.value(QLatin1String("variables")).toObject().keys();
+    for (const QString &name : own) {
+        if (variables.values.contains(name))
+            variables.workspace.insert(name);
+    }
+    return variables;
+}
+
+// `command` with the file's variables filled in. `workspace` is set when one
+// of them is a workspace file's: the line is then partly the workspace's,
+// whichever file the entry is in.
+QString filledIn(const QString &command, const Variables &variables, bool *workspace)
+{
+    *workspace = namesIn(command).intersects(variables.workspace);
+    return expandNames(command, variables.values);
+}
+
+void readCommands(Project &project, const QJsonArray &entries, const QString &directory, const Variables &variables)
 {
     QSet<int> usedKeys;
     for (const QJsonValue &value : entries) {
@@ -49,7 +92,9 @@ void readCommands(Project &project, const QJsonArray &entries, const QString &di
         if (!cwd.isEmpty())
             workingDirectory = QDir(directory).filePath(cwd);
         workingDirectory = QDir(workingDirectory).absolutePath();
-        const QString command = commandFor(obj.value(QLatin1String("command")), workingDirectory);
+        bool workspaceVariable = false;
+        const QString command = filledIn(commandFor(obj.value(QLatin1String("command")), workingDirectory), variables,
+                                         &workspaceVariable);
         if (name.isEmpty() || command.isEmpty())
             continue;
         bool duplicate = false;
@@ -74,8 +119,8 @@ void readCommands(Project &project, const QJsonArray &entries, const QString &di
         }
         const bool outputToEditor =
             obj.value(QLatin1String("output")).toString() == QLatin1String("editor");
-        project.commands.append({name, command, workingDirectory,
-                                 menuPath(obj.value(QLatin1String("menu"))), key, outputToEditor});
+        project.commands.append({name, command, workingDirectory, menuPath(obj.value(QLatin1String("menu"))), key,
+                                 outputToEditor, false, workspaceVariable});
     }
 }
 
@@ -124,18 +169,21 @@ IndentRule readIndentRule(const QJsonObject &obj, const IndentRule &base)
 }
 
 // `command`, `cwd`, and `watch`, shared by the services and the agents.
-void readProcess(ServiceSettings &service, const QJsonObject &obj, const QString &directory)
+void readProcess(ServiceSettings &service, const QJsonObject &obj, const QString &directory,
+                 const Variables &variables)
 {
     const QString cwd = obj.value(QLatin1String("cwd")).toString();
     if (!cwd.isEmpty())
         service.workingDirectory = QDir(directory).filePath(cwd);
     service.workingDirectory = QDir(service.workingDirectory).absolutePath();
-    service.command = commandFor(obj.value(QLatin1String("command")), service.workingDirectory);
+    service.command = filledIn(commandFor(obj.value(QLatin1String("command")), service.workingDirectory), variables,
+                               &service.workspaceVariable);
     for (const QJsonValue &path : obj.value(QLatin1String("watch")).toArray())
         service.watch.append(QDir(service.workingDirectory).absoluteFilePath(path.toString()));
 }
 
-void readService(ServiceSettings &service, const QJsonValue &value, const QString &directory)
+void readService(ServiceSettings &service, const QJsonValue &value, const QString &directory,
+                 const Variables &variables)
 {
     service.workingDirectory = QDir(directory).absolutePath();
     if (value.isBool()) {
@@ -146,17 +194,17 @@ void readService(ServiceSettings &service, const QJsonValue &value, const QStrin
         return;
     const QJsonObject obj = value.toObject();
     service.enabled = obj.value(QLatin1String("enabled")).toBool(false);
-    readProcess(service, obj, directory);
+    readProcess(service, obj, directory, variables);
 }
 
-void readAgents(Project &project, const QJsonArray &entries, const QString &directory)
+void readAgents(Project &project, const QJsonArray &entries, const QString &directory, const Variables &variables)
 {
     for (const QJsonValue &value : entries) {
         const QJsonObject obj = value.toObject();
         AgentSettings agent;
         agent.name = obj.value(QLatin1String("name")).toString().trimmed();
         agent.process.workingDirectory = QDir(directory).absolutePath();
-        readProcess(agent.process, obj, directory);
+        readProcess(agent.process, obj, directory, variables);
         if (agent.name.isEmpty() || agent.process.command.isEmpty())
             continue;
         bool duplicate = false;
@@ -171,6 +219,16 @@ void readAgents(Project &project, const QJsonArray &entries, const QString &dire
         agent.permissions.read = access("read", agent.permissions.read);
         agent.permissions.write = access("write", agent.permissions.write);
         agent.permissions.terminal = access("terminal", agent.permissions.terminal);
+        agent.permissions.agents = access("agents", agent.permissions.agents);
+        const QString scope = obj.value(QLatin1String("scope")).toString();
+        if (!scope.isEmpty()) {
+            agent.scope = QDir::cleanPath(QDir(agent.process.workingDirectory).absoluteFilePath(scope));
+            // A scope that points out of the agent's folder is a mistake in
+            // the file. Reading the entry without it would start the agent
+            // with no limit at all, so the entry is left out.
+            if (!pathInside(agent.scope, agent.process.workingDirectory))
+                continue;
+        }
         project.agents.append(agent);
     }
 }
@@ -456,17 +514,20 @@ static void markWorkspaceOrigin(Project &project, const QJsonObject &workspace)
     QSet<QString> commands;
     for (const QJsonValue &value : workspace.value(QLatin1String("commands")).toArray())
         commands.insert(value.toObject().value(QLatin1String("name")).toString());
+    // A line filled in from a workspace file's variable is the workspace's
+    // to that extent, so it is held like an entry the workspace defined.
     for (ProjectCommand &command : project.commands)
-        command.workspaceOrigin = commands.contains(command.name);
+        command.workspaceOrigin = commands.contains(command.name) || command.workspaceVariable;
 
     QSet<QString> agents;
     for (const QJsonValue &value : workspace.value(QLatin1String("agents")).toArray())
         agents.insert(value.toObject().value(QLatin1String("name")).toString());
     for (AgentSettings &agent : project.agents)
-        agent.workspaceOrigin = agents.contains(agent.name);
+        agent.workspaceOrigin = agents.contains(agent.name) || agent.process.workspaceVariable;
 
-    project.syntax.workspaceOrigin = workspace.contains(QLatin1String("syntax"));
-    project.autocomplete.workspaceOrigin = workspace.contains(QLatin1String("autocomplete"));
+    project.syntax.workspaceOrigin = workspace.contains(QLatin1String("syntax")) || project.syntax.workspaceVariable;
+    project.autocomplete.workspaceOrigin = workspace.contains(QLatin1String("autocomplete"))
+                                           || project.autocomplete.workspaceVariable;
 }
 
 QString seedApplicationFolder(const QString &applicationFolder, const QString &programFolder)
@@ -539,19 +600,21 @@ Project projectFor(const QString &start, const QString &applicationFile)
         directory = QFileInfo(start).isDir() ? start : applicationFolder;
 
     const QJsonObject root = mergeProjects(workspace, application);
-    readCommands(project, root.value(QLatin1String("commands")).toArray(), directory);
+    const QJsonObject own = mergeProjects(workspace, {});
+    const Variables variables = readVariables(root, own);
+    readCommands(project, root.value(QLatin1String("commands")).toArray(), directory, variables);
     readGroups(project, root.value(QLatin1String("groups")).toArray());
     readHide(project.hide, root.value(QLatin1String("hide")).toArray());
     readIcons(project.icons, root.value(QLatin1String("icons")));
     readIndent(project.indent, root.value(QLatin1String("indent")));
     project.navigation = root.value(QLatin1String("navigation")).toBool(true);
     project.externalNavigation = root.value(QLatin1String("externalNavigation")).toBool(true);
-    readService(project.syntax, root.value(QLatin1String("syntax")), directory);
-    readService(project.autocomplete, root.value(QLatin1String("autocomplete")), directory);
-    readAgents(project, root.value(QLatin1String("agents")).toArray(), directory);
+    readService(project.syntax, root.value(QLatin1String("syntax")), directory, variables);
+    readService(project.autocomplete, root.value(QLatin1String("autocomplete")), directory, variables);
+    readAgents(project, root.value(QLatin1String("agents")).toArray(), directory, variables);
     project.unlimitedLog = root.value(QLatin1String("unlimitedLog")).toBool(false);
     readGit(project.git, root.value(QLatin1String("git")));
-    markWorkspaceOrigin(project, mergeProjects(workspace, {}));
+    markWorkspaceOrigin(project, own);
     return project;
 }
 

@@ -127,6 +127,8 @@ crlf_module(crlf_agent
         agent/AgentPermissions.h
         agent/AgentPolicy.h
         agent/AgentPolicy.cpp
+        agent/AgentRoster.h
+        agent/AgentRoster.cpp
         agent/AgentSession.h
         agent/AgentSession.cpp
         agent/AgentTerminals.h
@@ -205,6 +207,8 @@ crlf_module(crlf_terminal
         terminal/ConPtySession.cpp
         terminal/TerminalView.h
         terminal/TerminalView.cpp
+        terminal/TerminalSessions.h
+        terminal/TerminalSessions.cpp
         terminal/TerminalPanel.h
         terminal/TerminalPanel.cpp
     LINK crlf_io vterm Qt6::Widgets
@@ -287,6 +291,12 @@ qt_add_executable(${PROJECT_NAME}
     agent/AgentPanel.cpp
     agent/AgentController.h
     agent/AgentController.cpp
+    agent/AgentHub.h
+    agent/AgentHub.cpp
+    agent/AgentDock.h
+    agent/AgentDock.cpp
+    agent/AgentGraphView.h
+    agent/AgentGraphView.cpp
     git/SourceControl.h
     git/SourceControl.cpp
     git/SourceControlPanel.h

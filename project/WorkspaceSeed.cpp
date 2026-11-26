@@ -51,9 +51,10 @@ bool writeFile(const QString &path, const QByteArray &text)
 }
 
 // The application file as the workspace's own: it runs the copied scripts
-// and reads the copied rules. Key files stay in the application folder, so
+// and reads the copied rules, and the copied price list when the
+// application has one. Key files stay in the application folder, so
 // ${appDir}/keys is left as written.
-QByteArray workspaceCopy(const QString &applicationFile)
+QByteArray workspaceCopy(const QString &applicationFile, bool prices)
 {
     QFile source(applicationFile);
     (void)source.open(QIODevice::ReadOnly);
@@ -61,6 +62,8 @@ QByteArray workspaceCopy(const QString &applicationFile)
     text.replace("${programDir}/scripts", ".crlf/scripts");
     text.replace("${appDir}/scripts", ".crlf/scripts");
     text.replace("${appDir}/rules", ".crlf/rules");
+    if (prices)
+        text.replace("${appDir}/" + QByteArray(kPricesFile), ".crlf/" + QByteArray(kPricesFile));
     return text;
 }
 
@@ -68,7 +71,8 @@ QByteArray workspaceCopy(const QString &applicationFile)
 // replaced on request like a script. workspace.crlf is the user's: it is
 // created empty when the folder has no settings of its own, and an existing
 // one is left as it is.
-void copySettings(const QString &applicationFile, const QString &target, bool replaceExisting, SeedCounts &counts)
+void copySettings(const QString &applicationFile, const QString &target, bool replaceExisting, bool prices,
+                  SeedCounts &counts)
 {
     const QDir root(target);
     const QString copy = root.filePath(QLatin1String(kApplicationFile));
@@ -79,7 +83,7 @@ void copySettings(const QString &applicationFile, const QString &target, bool re
 
     if (exists && !replaceExisting)
         ++counts.skipped;
-    else if (!writeFile(copy, workspaceCopy(applicationFile)))
+    else if (!writeFile(copy, workspaceCopy(applicationFile, prices)))
         ++counts.failed;
     else
         ++(exists ? counts.replaced : counts.copied);
@@ -98,11 +102,17 @@ SeedCounts seedWorkspace(const QString &applicationFile, const QString &shippedS
                          bool replaceExisting)
 {
     SeedCounts counts;
-    copySettings(applicationFile, target, replaceExisting, counts);
-
     const QString applicationFolder = QFileInfo(applicationFile).absolutePath();
     const QDir application(QDir(applicationFolder).filePath(QLatin1String(kProjectFolder)));
     const QDir workspace(QDir(target).filePath(QLatin1String(kProjectFolder)));
+    // The price list goes with the settings that name it. Without one in
+    // the application folder the copy keeps naming that folder.
+    const QString prices = application.filePath(QLatin1String(kPricesFile));
+    const bool hasPrices = QFileInfo(prices).isFile();
+    copySettings(applicationFile, target, replaceExisting, hasPrices, counts);
+    if (hasPrices)
+        copyInto({{QString::fromLatin1(kPricesFile), prices}}, workspace.absolutePath(), replaceExisting, counts);
+
     QMap<QString, QString> scripts;
     collect(scripts, shippedScripts);
     collect(scripts, application.filePath(QStringLiteral("scripts")));

@@ -1,13 +1,18 @@
 #include "agent/AgentPanel.h"
 
+#include "io/PathCompare.h"
+
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDir>
+#include <QDropEvent>
 #include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMimeData>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
@@ -16,6 +21,8 @@
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace {
 
@@ -65,6 +72,76 @@ QString statusMark(const QString &status)
     return QStringLiteral("\u25CB");
 }
 
+// Lays the attachment chips out left to right and wraps them onto the next
+// line, which none of Qt's own layouts does.
+class FlowLayout : public QLayout
+{
+public:
+    using QLayout::QLayout;
+    ~FlowLayout() override { qDeleteAll(m_items); }
+
+    void addItem(QLayoutItem *item) override { m_items.append(item); }
+    int count() const override { return int(m_items.size()); }
+    QLayoutItem *itemAt(int index) const override { return m_items.value(index); }
+    QLayoutItem *takeAt(int index) override
+    {
+        return index >= 0 && index < m_items.size() ? m_items.takeAt(index) : nullptr;
+    }
+    bool hasHeightForWidth() const override { return true; }
+    int heightForWidth(int width) const override { return arrange(QRect(0, 0, width, 0), false); }
+    QSize sizeHint() const override { return minimumSize(); }
+    QSize minimumSize() const override
+    {
+        QSize size;
+        for (const QLayoutItem *item : m_items)
+            size = size.expandedTo(item->minimumSize());
+        const QMargins margins = contentsMargins();
+        return size + QSize(margins.left() + margins.right(), margins.top() + margins.bottom());
+    }
+    void setGeometry(const QRect &rect) override
+    {
+        QLayout::setGeometry(rect);
+        arrange(rect, true);
+    }
+
+private:
+    // Returns the height the items take in `rect`'s width, and places them
+    // when `apply` is set.
+    int arrange(const QRect &rect, bool apply) const
+    {
+        const QRect area = rect.marginsRemoved(contentsMargins());
+        int x = area.x();
+        int y = area.y();
+        int rowHeight = 0;
+        for (QLayoutItem *item : m_items) {
+            const QSize size = item->sizeHint().boundedTo(QSize(area.width(), QWIDGETSIZE_MAX));
+            if (x > area.x() && x + size.width() > area.right() + 1) {
+                x = area.x();
+                y += rowHeight + spacing();
+                rowHeight = 0;
+            }
+            if (apply)
+                item->setGeometry(QRect(QPoint(x, y), size));
+            x += size.width() + spacing();
+            rowHeight = qMax(rowHeight, size.height());
+        }
+        return y + rowHeight - rect.y() + contentsMargins().bottom();
+    }
+
+    QList<QLayoutItem *> m_items;
+};
+
+// The local files of a drag, or none when it carries something else.
+QStringList droppedPaths(const QMimeData *data)
+{
+    QStringList paths;
+    for (const QUrl &url : data->urls()) {
+        if (url.isLocalFile())
+            paths.append(url.toLocalFile());
+    }
+    return paths;
+}
+
 QString locationLink(const AgentToolLocation &location)
 {
     QUrl url = QUrl::fromLocalFile(location.path);
@@ -93,6 +170,40 @@ AgentPanel::AgentPanel(QWidget *parent)
     m_thinking->setToolTip(QStringLiteral("Show the agent's thinking as it streams"));
     m_thinking->setCheckable(true);
     m_thinking->setAutoRaise(true);
+    m_autopilot = new QToolButton(this);
+    m_autopilot->setObjectName(QStringLiteral("agentAutopilot"));
+    m_autopilot->setText(QStringLiteral("Autopilot"));
+    m_autopilot->setToolTip(QStringLiteral(
+        "Let the agent run commands and type into your terminal without asking (Pause). Switching it off "
+        "pauses the agent at its next terminal action; switching it on again resumes it."));
+    m_autopilot->setCheckable(true);
+    m_autopilot->setAutoRaise(true);
+    m_autopilot->setEnabled(false);
+    m_autopilotBar = new QWidget(this);
+    m_autopilotBar->setObjectName(QStringLiteral("agentAutopilotBar"));
+    auto *autopilotNote = new QLabel(QStringLiteral("Autopilot is on. Terminal actions run without asking."),
+                                     m_autopilotBar);
+    autopilotNote->setWordWrap(true);
+    auto *autopilotLayout = new QHBoxLayout(m_autopilotBar);
+    autopilotLayout->setContentsMargins(12, 0, 8, 0);
+    autopilotLayout->addWidget(autopilotNote, 1);
+    m_autopilotBar->hide();
+    // Always there, autopilot or not: it is the one control that has to be
+    // found without looking for it.
+    auto *stopEverything = new QToolButton(this);
+    stopEverything->setObjectName(QStringLiteral("agentStop"));
+    stopEverything->setText(QStringLiteral("Stop Agent"));
+    stopEverything->setToolTip(QStringLiteral(
+        "Switch this agent's autopilot off, end its turn, stop the commands it started, and send Ctrl+C to the "
+        "terminal it typed into. Shift+Pause does this for every agent."));
+    stopEverything->setAutoRaise(true);
+    m_scope = new QLabel(this);
+    m_scope->setObjectName(QStringLiteral("agentScope"));
+    m_scope->setWordWrap(true);
+    m_scope->setToolTip(QStringLiteral(
+        "This agent is held to this folder: the editor refuses it any file outside it, and every command it "
+        "wants to run asks first. A command you allow is not confined to the folder."));
+    m_scope->hide();
     m_options = new QWidget(this);
     m_optionLayout = new QGridLayout(m_options);
     m_optionLayout->setContentsMargins(10, 0, 8, 0);
@@ -105,10 +216,6 @@ AgentPanel::AgentPanel(QWidget *parent)
     restart->setText(QStringLiteral("New"));
     restart->setToolTip(QStringLiteral("Start a new session"));
     restart->setAutoRaise(true);
-    auto *close = new QToolButton(this);
-    close->setText(QStringLiteral("\u2715"));
-    close->setToolTip(QStringLiteral("Close"));
-    close->setAutoRaise(true);
 
     m_status = new QLabel(this);
     m_status->setObjectName(QStringLiteral("agentStatus"));
@@ -137,9 +244,25 @@ AgentPanel::AgentPanel(QWidget *parent)
     m_input->setPlaceholderText(QStringLiteral("Ask the agent. Enter sends; Shift+Enter starts a new line."));
     m_input->setFixedHeight(84);
     m_input->installEventFilter(this);
+    m_chips = new QWidget(this);
+    auto *chipLayout = new FlowLayout(m_chips);
+    chipLayout->setContentsMargins(8, 0, 8, 0);
+    chipLayout->setSpacing(4);
+    m_chips->hide();
+    auto *attach = new QToolButton(this);
+    attach->setText(QStringLiteral("Attach\u2026"));
+    attach->setToolTip(QStringLiteral("Attach files to the next message. Files can also be dropped on this panel."));
+    attach->setAutoRaise(true);
     m_attach = new QCheckBox(QStringLiteral("Include the current file"), this);
     m_attach->setChecked(true);
     m_send = new QPushButton(QStringLiteral("Send"), this);
+
+    // A file dropped anywhere on the panel is attached. The transcript and
+    // the prompt would otherwise take the drop themselves, as text.
+    setAcceptDrops(true);
+    installEventFilter(this);
+    m_transcript->viewport()->installEventFilter(this);
+    m_input->viewport()->installEventFilter(this);
 
     auto *header = new QHBoxLayout;
     header->setContentsMargins(8, 4, 6, 4);
@@ -148,22 +271,34 @@ AgentPanel::AgentPanel(QWidget *parent)
     header->addWidget(m_agents, 1);
     header->addWidget(m_thinking);
     header->addWidget(restart);
-    header->addWidget(close);
 
     auto *footer = new QHBoxLayout;
     footer->setContentsMargins(8, 0, 8, 8);
+    footer->addWidget(attach);
     footer->addWidget(m_attach, 1);
     footer->addWidget(m_send);
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(4);
+    // Autopilot and Stop Agent sit beside the status, where they have room
+    // at any panel width; the header has none to spare. The status keeps
+    // its place while it is empty, which keeps the two at the right.
+    auto *statusRow = new QHBoxLayout;
+    statusRow->setContentsMargins(0, 0, 6, 0);
+    statusRow->addWidget(m_status, 1);
+    statusRow->addWidget(m_autopilot, 0, Qt::AlignTop);
+    statusRow->addWidget(stopEverything, 0, Qt::AlignTop);
+
     layout->addLayout(header);
     layout->addWidget(m_options);
-    layout->addWidget(m_status);
+    layout->addLayout(statusRow);
+    layout->addWidget(m_scope);
+    layout->addWidget(m_autopilotBar);
     layout->addWidget(m_usage);
     layout->addWidget(m_transcript, 1);
     layout->addWidget(m_cards);
+    layout->addWidget(m_chips);
     auto *inputRow = new QHBoxLayout;
     inputRow->setContentsMargins(8, 0, 8, 0);
     inputRow->addWidget(m_input);
@@ -180,7 +315,10 @@ AgentPanel::AgentPanel(QWidget *parent)
         scheduleRender();
         emit showThinkingToggled(checked);
     });
-    connect(close, &QToolButton::clicked, this, &AgentPanel::closeRequested);
+    // The controller decides, and setAutopilot then shows what it decided.
+    connect(m_autopilot, &QToolButton::clicked, this, &AgentPanel::autopilotRequested);
+    connect(stopEverything, &QToolButton::clicked, this, &AgentPanel::stopEverythingRequested);
+    connect(attach, &QToolButton::clicked, this, &AgentPanel::attachRequested);
     connect(m_send, &QPushButton::clicked, this, [this] {
         if (m_busy)
             emit cancelRequested();
@@ -268,7 +406,6 @@ void AgentPanel::setShowThinking(bool show)
 void AgentPanel::setStatus(const QString &text)
 {
     m_status->setText(text);
-    m_status->setVisible(!text.isEmpty());
 }
 
 void AgentPanel::setBusy(bool busy)
@@ -284,10 +421,46 @@ void AgentPanel::clearTranscript()
     scheduleRender();
 }
 
-void AgentPanel::addUserMessage(const QString &text)
+void AgentPanel::addUserMessage(const QString &text, const QStringList &files)
 {
-    m_entries.append({Entry::Kind::User, text});
+    Entry entry;
+    entry.kind = Entry::Kind::User;
+    entry.text = text;
+    entry.files = files;
+    m_entries.append(entry);
     scheduleRender();
+}
+
+void AgentPanel::addAttachments(const QStringList &paths)
+{
+    for (const QString &path : paths) {
+        const bool attached = std::any_of(m_attached.cbegin(), m_attached.cend(),
+                                          [&path](const QString &other) { return samePath(other, path); });
+        if (!attached)
+            m_attached.append(path);
+    }
+    showAttachments();
+}
+
+void AgentPanel::showAttachments()
+{
+    QLayout *layout = m_chips->layout();
+    while (QLayoutItem *item = layout->takeAt(0)) {
+        item->widget()->deleteLater();
+        delete item;
+    }
+    for (const QString &path : std::as_const(m_attached)) {
+        auto *chip = new QToolButton(m_chips);
+        chip->setObjectName(QStringLiteral("agentChip"));
+        chip->setText(QFileInfo(path).fileName() + QStringLiteral("  \u2715"));
+        chip->setToolTip(QDir::toNativeSeparators(path) + QStringLiteral("\nClick to remove"));
+        connect(chip, &QToolButton::clicked, this, [this, path] {
+            m_attached.removeOne(path);
+            showAttachments();
+        });
+        layout->addWidget(chip);
+    }
+    m_chips->setVisible(!m_attached.isEmpty());
 }
 
 void AgentPanel::addNote(const QString &text)
@@ -364,9 +537,10 @@ void AgentPanel::applyTool(const AgentUpdate &update)
     m_entries.append(entry);
 }
 
-void AgentPanel::ask(const QString &title, const QString &detail, const QList<AgentChoice> &choices,
-                     std::function<void()> dismissed)
+int AgentPanel::ask(const QString &title, const QString &detail, const QList<AgentChoice> &choices,
+                    std::function<void()> dismissed)
 {
+    const int id = ++m_cardsAsked;
     auto *card = new QFrame(m_cards);
     card->setObjectName(QStringLiteral("agentCard"));
     auto *layout = new QVBoxLayout(card);
@@ -384,19 +558,56 @@ void AgentPanel::ask(const QString &title, const QString &detail, const QList<Ag
     }
     auto *buttons = new QHBoxLayout;
     buttons->addStretch(1);
-    for (const AgentChoice &choice : choices) {
-        auto *button = new QPushButton(choice.label, card);
-        connect(button, &QPushButton::clicked, this, [this, card, choice] {
-            if (choice.closes)
-                closeCard(card);
-            choice.chosen();
-        });
+    for (int index = 0; index < choices.size(); ++index) {
+        auto *button = new QPushButton(choices.at(index).label, card);
+        connect(button, &QPushButton::clicked, this, [this, id, index] { choose(id, index); });
         buttons->addWidget(button);
     }
     layout->addLayout(buttons);
     m_cardLayout->addWidget(card);
-    m_open.append({card, std::move(dismissed)});
+    m_open.append({id, title, card, choices, std::move(dismissed)});
     m_cards->show();
+    emit cardsChanged();
+    return id;
+}
+
+QString AgentPanel::waitingTitle() const
+{
+    return m_open.isEmpty() ? QString() : m_open.first().title;
+}
+
+void AgentPanel::setEntryLocked(bool locked)
+{
+    m_agents->setEnabled(!locked);
+}
+
+void AgentPanel::setScope(const QString &folder)
+{
+    m_scope->setText(QStringLiteral("Scoped to %1").arg(folder));
+    m_scope->setVisible(!folder.isEmpty());
+}
+
+void AgentPanel::choose(int card, int choice)
+{
+    const auto found = std::find_if(m_open.cbegin(), m_open.cend(),
+                                    [card](const Card &open) { return open.id == card; });
+    // Taken before the card closes, which removes it from the list.
+    const AgentChoice chosen = found->choices.at(choice);
+    QWidget *widget = found->widget;
+    if (chosen.closes)
+        closeCard(widget);
+    chosen.chosen();
+}
+
+void AgentPanel::setAutopilotAvailable(bool available)
+{
+    m_autopilot->setEnabled(available);
+}
+
+void AgentPanel::setAutopilot(bool on)
+{
+    m_autopilot->setChecked(on);
+    m_autopilotBar->setVisible(on);
 }
 
 void AgentPanel::closeCard(QWidget *widget)
@@ -409,6 +620,7 @@ void AgentPanel::closeCard(QWidget *widget)
     }
     widget->deleteLater();
     m_cards->setVisible(!m_open.isEmpty());
+    emit cardsChanged();
 }
 
 void AgentPanel::dismissAll()
@@ -420,6 +632,8 @@ void AgentPanel::dismissAll()
         card.dismissed();
     }
     m_cards->hide();
+    if (!open.isEmpty())
+        emit cardsChanged();
 }
 
 void AgentPanel::focusInput()
@@ -436,6 +650,18 @@ bool AgentPanel::eventFilter(QObject *watched, QEvent *event)
             return true;
         }
     }
+    // A drag that carries files, over the panel, the transcript, or the
+    // prompt. Any other drag is left to the widget it is over.
+    if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove || event->type() == QEvent::Drop) {
+        auto *drop = static_cast<QDropEvent *>(event);
+        const QStringList paths = droppedPaths(drop->mimeData());
+        if (!paths.isEmpty()) {
+            if (event->type() == QEvent::Drop)
+                emit filesDropped(paths);
+            drop->acceptProposedAction();
+            return true;
+        }
+    }
     return QWidget::eventFilter(watched, event);
 }
 
@@ -445,7 +671,10 @@ void AgentPanel::submit()
     if (m_busy || text.isEmpty())
         return;
     m_input->clear();
-    emit promptSubmitted(text, m_attach->isChecked());
+    const QStringList files = m_attached;
+    m_attached.clear();
+    showAttachments();
+    emit promptSubmitted(text, files, m_attach->isChecked());
 }
 
 void AgentPanel::scheduleRender()
@@ -468,9 +697,16 @@ QString AgentPanel::markdown() const
     QStringList blocks;
     for (const Entry &entry : m_entries) {
         switch (entry.kind) {
-        case Entry::Kind::User:
-            blocks.append(QStringLiteral("**You**\n\n") + quoted(entry.text));
+        case Entry::Kind::User: {
+            QString block = QStringLiteral("**You**\n\n") + quoted(entry.text);
+            QStringList links;
+            for (const QString &file : entry.files)
+                links.append(locationLink({file, 0}));
+            if (!links.isEmpty())
+                block += QStringLiteral("\n\n*Attached:* ") + links.join(QStringLiteral(", "));
+            blocks.append(block);
             break;
+        }
         case Entry::Kind::Agent:
             blocks.append(closedFences(entry.text));
             break;

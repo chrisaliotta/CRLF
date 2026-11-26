@@ -3,7 +3,9 @@
 #include <vterm.h>
 
 #include <QColor>
+#include <QElapsedTimer>
 #include <QList>
+#include <QPoint>
 #include <QVector>
 #include <QWidget>
 
@@ -33,9 +35,25 @@ public:
     int rows() const { return m_rows; }
     int cols() const { return m_cols; }
 
+    // Copy and paste. Ctrl+C copies while text is selected and interrupts
+    // otherwise, so a copy drops the selection: the next Ctrl+C reaches the
+    // shell. Ctrl+Shift+C, Ctrl+Insert, Ctrl+V, Ctrl+Shift+V, Shift+Insert,
+    // the right-click menu, and Edit > Copy and Paste end up here too.
+    bool hasSelection() const;
+    void copySelection();
+    void pasteClipboard();
+    // Types `text` as one paste: a shell that asked for bracketed paste gets
+    // it whole and does not run it line by line.
+    void paste(const QString &text);
+    void selectAll();
+    void clearSelection();
+
 signals:
     void inputGenerated(const QByteArray &data);
     void resized(int rows, int cols);
+    // Files were dropped on the view. How a path is written depends on the
+    // shell, which the view does not know.
+    void pathsDropped(const QStringList &paths);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -43,8 +61,12 @@ protected:
     void showEvent(QShowEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
+    void contextMenuEvent(QContextMenuEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     void inputMethodEvent(QInputMethodEvent *event) override;
     QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
@@ -78,14 +100,21 @@ private:
     int onClearHistory();
 
     void sendText(const QString &text);
-    void pasteClipboard();
-    void copySelection();
+    // What a key or a paste does first: the view returns to the prompt and
+    // the selection goes.
+    void beginInput();
     void stickToBottom();
+    // The text of one line between two columns, both included, without the
+    // blanks that pad its end.
+    QString rowText(int line, int from, int to) const;
+    void selectWordAt(const Point &point);
+    void selectLineAt(const Point &point);
+    // Scrolls one line while a drag is held past the top or bottom edge.
+    void scrollDrag();
     void discardHistory(int count);
     int firstLine() const;
     bool cellAt(int line, int col, VTermScreenCell *cell) const;
     Point pointAt(const QPoint &pos) const;
-    bool hasSelection() const;
     bool cellSelected(int line, int col) const;
     QString textFor(const VTermScreenCell &cell) const;
     QColor colorFor(VTermColor color, bool foreground) const;
@@ -113,4 +142,9 @@ private:
     bool m_selecting = false;
     Point m_anchor;
     Point m_focus;
+    // Where the pointer is during a drag, for scrolling past an edge.
+    QPoint m_dragPosition;
+    QTimer *m_dragScroll = nullptr;
+    // Runs from a double-click, so the press that follows is a triple-click.
+    QElapsedTimer m_doubleClick;
 };

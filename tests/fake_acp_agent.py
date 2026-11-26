@@ -1,7 +1,9 @@
 """A scripted ACP agent for AgentSessionTests.
 
-One prompt reads the attached file through the editor, runs `echo hello`
-through terminal/create, and reports both in a message chunk. The session
+One prompt reads each attached file through the editor, in the order they
+were attached, runs `echo hello` through terminal/create, and reports the
+files' text joined with + and the command's output in a message chunk. A
+prompt whose text is "scope" reports the scope session/new carried instead. The session
 offers one setting, `model`, with the values small and large. Before the
 turn ends it reports its usage without a context size, as _crlf/usage.
 """
@@ -12,6 +14,7 @@ import urllib.parse
 
 next_id = 0
 model = "small"
+scope = None
 
 
 def config_options():
@@ -52,6 +55,7 @@ while True:
         send({"id": message["id"], "result": {"protocolVersion": 1, "agentInfo": {"name": "fake", "title": "Fake"},
                                               "agentCapabilities": {"promptCapabilities": {"embeddedContext": True}}}})
     elif method == "session/new":
+        scope = ((message["params"].get("_meta") or {}).get("crlf") or {}).get("scope")
         send({"id": message["id"], "result": {"sessionId": "s1", "configOptions": config_options()}})
     elif method == "session/set_config_option":
         params = message["params"]
@@ -62,8 +66,14 @@ while True:
             send({"id": message["id"], "result": {"configOptions": config_options()}})
     elif method == "session/prompt":
         blocks = message["params"]["prompt"]
-        link = next(b for b in blocks if b["type"] == "resource_link")
-        content = call("fs/read_text_file", {"sessionId": "s1", "path": path_of(link["uri"])})["content"]
+        if blocks[0]["text"] == "scope":
+            send({"method": "session/update", "params": {"sessionId": "s1", "update": {
+                "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "scope=%s" % scope}}}})
+            send({"id": message["id"], "result": {"stopReason": "end_turn"}})
+            continue
+        links = [b for b in blocks if b["type"] == "resource_link"]
+        content = "+".join(call("fs/read_text_file", {"sessionId": "s1", "path": path_of(link["uri"])})["content"]
+                           for link in links)
         terminal = call("terminal/create", {"sessionId": "s1", "command": "echo", "args": ["hello"]})["terminalId"]
         status = call("terminal/wait_for_exit", {"sessionId": "s1", "terminalId": terminal})
         output = call("terminal/output", {"sessionId": "s1", "terminalId": terminal})["output"].strip()

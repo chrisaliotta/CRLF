@@ -22,6 +22,9 @@ struct AgentLaunch
     QString command;
     QString workingDirectory;
     CommandVariables variables;
+    // The folder the agent is held to, told to it with session/new as
+    // _meta.crlf.scope. Empty for none.
+    QString scope;
 };
 
 // One turn's input. `files` are named to the agent as links; a non-empty
@@ -59,11 +62,17 @@ class AgentSession : public QObject
     Q_OBJECT
 
 public:
-    explicit AgentSession(QObject *parent = nullptr);
+    // `id` tells this agent from the window's others. It is in the agent's
+    // Processes key and in the keys of the commands it runs.
+    explicit AgentSession(int id, QObject *parent = nullptr);
 
-    // The Processes key of the agent, and the family its commands share.
-    static QString key() { return QStringLiteral("agent"); }
+    // The families the keys belong to, for the Processes page's routes: an
+    // agent is `agent:<id>` and one of its commands is
+    // `agent-terminal:<id>:<terminal>`.
+    static QString keyPrefix() { return QStringLiteral("agent:"); }
     static QString terminalKeyPrefix() { return QStringLiteral("agent-terminal:"); }
+    QString key() const { return keyPrefix() + QString::number(m_id); }
+    int id() const { return m_id; }
 
     void setOrchestrator(ProcessOrchestrator *orchestrator);
     void setLaunchAllowed(std::function<bool(const QString &id)> allowed);
@@ -82,6 +91,8 @@ public:
     void createTerminal(const AgentRequest &request);
     // From the Processes page.
     void killTerminal(const QString &terminalId);
+    // The emergency stop: kills every command the agent has running.
+    void killTerminals();
 
 signals:
     // session/new answered. The agent is ready for a prompt.
@@ -111,11 +122,13 @@ private:
     void reset();
     void takeConfigOptions(const QList<AgentConfigOption> &options);
 
+    int m_id;
     JsonLineProcess *m_process = nullptr;
     AgentTerminals *m_terminals = nullptr;
     ProcessOrchestrator *m_orchestrator = nullptr;
     QString m_name;
     QString m_workingDirectory;
+    QString m_scope;
     QString m_sessionId;
     QString m_agentName;
     // promptCapabilities.embeddedContext from initialize.

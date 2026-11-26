@@ -10,8 +10,6 @@ RULES_LIMIT = 8000
 HISTORY_LIMIT = 4000
 EDITOR_LIMIT = 4000
 PROBLEMS_LIMIT = 6000
-# The end of the user's terminal is the part that matters.
-TERMINAL_LIMIT = 8000
 GIT_LOG_ENTRIES = 10
 
 
@@ -38,9 +36,6 @@ def register(registry, context):
         registry.define(
             "git_status", "Branch, upstream, and changed files of each git repository in the project.",
             schema({}), "read", _extension("_crlf/git/status"), lambda a: "Read git status", EDITOR_LIMIT)
-        registry.define(
-            "read_terminal", "The end of the text in the user's terminal: scrollback and screen.",
-            schema({}), "read", read_terminal, lambda a: "Read the terminal", TERMINAL_LIMIT)
 
 
 def rule_files(directories):
@@ -78,10 +73,12 @@ def diff_history(context, arguments):
     """Git runs here, in the agent's own process, as searching reads the disk here."""
     parts = ["Written in this session:\n" + "\n".join("%s +%d -%d" % write for write in context.writes)
              if context.writes else "Nothing was written in this session."]
-    changed = git(context.cwd, "status", "--short")
+    # A scoped session is told of the changes and commits inside its scope.
+    within = ["--", context.scope] if context.scope else []
+    changed = git(context.cwd, "status", "--short", *within)
     if changed is not None:
         parts.append("git status --short:\n" + (changed.rstrip() or "(clean)"))
-        log = git(context.cwd, "log", "--oneline", "-n", str(GIT_LOG_ENTRIES))
+        log = git(context.cwd, "log", "--oneline", "-n", str(GIT_LOG_ENTRIES), *within)
         parts.append("git log --oneline -n %d:\n%s" % (GIT_LOG_ENTRIES, (log or "").rstrip() or "(no commits)"))
     return "\n\n".join(parts), [], []
 
@@ -91,7 +88,3 @@ def _extension(method):
     def run(context, arguments):
         return json.dumps(context.request(method, {}), indent=1, ensure_ascii=False), [], []
     return run
-
-
-def read_terminal(context, arguments):
-    return context.request("_crlf/terminal/read", {})["text"][-TERMINAL_LIMIT:], [], []

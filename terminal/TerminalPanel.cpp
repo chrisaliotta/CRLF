@@ -1,8 +1,7 @@
 #include "terminal/TerminalPanel.h"
 
-#include "terminal/ConPtySession.h"
+#include "terminal/TerminalSessions.h"
 #include "terminal/TerminalView.h"
-#include "io/WslPath.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -16,17 +15,14 @@
 
 namespace {
 
-const QString kPowerShell = QStringLiteral("C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe");
-
 constexpr int kMarginX = 6;
 constexpr int kMarginY = 4;
-constexpr int kTerminalPaddingX = 12;
-constexpr int kTerminalPaddingY = 8;
 
 } // namespace
 
-TerminalPanel::TerminalPanel(QWidget *parent)
+TerminalPanel::TerminalPanel(TerminalSessions *sessions, QWidget *parent)
     : QWidget(parent)
+    , m_sessions(sessions)
 {
     setAttribute(Qt::WA_StyledBackground, true);
 
@@ -44,6 +40,10 @@ TerminalPanel::TerminalPanel(QWidget *parent)
     newSession->setText(QStringLiteral("+"));
     newSession->setToolTip(QStringLiteral("New terminal"));
     newSession->setAutoRaise(true);
+    m_moveToTab = new QToolButton(this);
+    m_moveToTab->setText(QStringLiteral("Move to Tab"));
+    m_moveToTab->setToolTip(QStringLiteral("Show this terminal in a tab beside the documents"));
+    m_moveToTab->setAutoRaise(true);
     m_restart = new QToolButton(this);
     m_restart->setText(QStringLiteral("Restart"));
     m_restart->setToolTip(QStringLiteral("Restart"));
@@ -60,6 +60,7 @@ TerminalPanel::TerminalPanel(QWidget *parent)
     header->setSpacing(8);
     header->addWidget(m_sessionsCombo, 1);
     header->addWidget(newSession);
+    header->addWidget(m_moveToTab);
     header->addWidget(m_restart);
     header->addWidget(m_closeSession);
 
@@ -70,45 +71,46 @@ TerminalPanel::TerminalPanel(QWidget *parent)
     layout->addWidget(m_stack, 1);
 
     connect(m_sessionsCombo, &QComboBox::currentIndexChanged, this, &TerminalPanel::showSession);
-    connect(newSession, &QToolButton::clicked, this, &TerminalPanel::openSession);
-    connect(m_restart, &QToolButton::clicked, this, &TerminalPanel::restartCurrent);
-    connect(m_closeSession, &QToolButton::clicked, this, &TerminalPanel::closeCurrent);
+    connect(newSession, &QToolButton::clicked, this, [this] { add(m_sessions->open()); });
+    connect(m_moveToTab, &QToolButton::clicked, this, &TerminalPanel::moveCurrentToTab);
+    connect(m_restart, &QToolButton::clicked, this, [this] { m_sessions->restart(current()); });
+    connect(m_closeSession, &QToolButton::clicked, this, [this] { m_sessions->close(current()); });
+    // A shell in a tab is closed and renamed through the same object, so
+    // only the views docked here are acted on.
+    connect(m_sessions, &TerminalSessions::closed, this, [this](TerminalView *view) {
+        if (m_views.contains(view))
+            remove(view);
+    });
+    connect(m_sessions, &TerminalSessions::renamed, this, [this](TerminalView *view) {
+        const int index = m_views.indexOf(view);
+        if (index < 0)
+            return;
+        m_sessionsCombo->setItemText(index, m_sessions->name(view));
+        if (index == m_sessionsCombo->currentIndex())
+            m_sessionsCombo->lineEdit()->setText(m_sessions->name(view));
+    });
     updateButtons();
-}
-
-void TerminalPanel::setDirectoryProvider(std::function<QString()> provider)
-{
-    m_directory = std::move(provider);
-}
-
-void TerminalPanel::setColors(const QColor &foreground, const QColor &background, const QColor &selection,
-                              const QList<QColor> &palette)
-{
-    m_foreground = foreground;
-    m_background = background;
-    m_selection = selection;
-    m_palette = palette;
-    for (const Session &session : m_sessions)
-        session.view->setColors(foreground, background, selection, palette);
 }
 
 void TerminalPanel::ensureSession()
 {
-    if (m_sessions.isEmpty())
-        openSession();
+    if (m_views.isEmpty())
+        add(m_sessions->open());
 }
 
 void TerminalPanel::focusCurrent()
 {
-    const int index = m_sessionsCombo->currentIndex();
-    if (index >= 0 && index < m_sessions.size())
-        m_sessions.at(index).view->setFocus();
+    if (TerminalView *view = current())
+        view->setFocus();
 }
 
-void TerminalPanel::closeSessions()
+void TerminalPanel::add(TerminalView *view)
 {
-    for (const Session &session : m_sessions)
-        session.pty->stop();
+    m_views.append(view);
+    m_stack->addWidget(view);
+    m_sessionsCombo->addItem(m_sessions->name(view));
+    m_sessionsCombo->setCurrentIndex(m_sessionsCombo->count() - 1);
+    updateButtons();
 }
 
 bool TerminalPanel::eventFilter(QObject *, QEvent *event)
@@ -140,10 +142,10 @@ bool TerminalPanel::eventFilter(QObject *, QEvent *event)
     return true;
 }
 
-QString TerminalPanel::nameFor(int index) const
+// Null when no shell is docked here.
+TerminalView *TerminalPanel::current() const
 {
-    const Session &session = m_sessions.at(index);
-    return session.alias.isEmpty() ? uniqueLabel(session.label, index) : session.alias;
+    return m_views.value(m_sessionsCombo->currentIndex());
 }
 
 void TerminalPanel::beginRename()
@@ -160,132 +162,45 @@ void TerminalPanel::endRename(bool commit)
     QLineEdit *name = m_sessionsCombo->lineEdit();
     name->setReadOnly(true);
     name->setCursor(Qt::ArrowCursor);
-    const int index = m_sessionsCombo->currentIndex();
-    if (commit) {
-        m_sessions[index].alias = name->text().trimmed();
-        m_sessionsCombo->setItemText(index, nameFor(index));
-    }
-    name->setText(m_sessionsCombo->itemText(index));
+    if (commit)
+        m_sessions->rename(current(), name->text().trimmed());
+    name->setText(m_sessionsCombo->itemText(m_sessionsCombo->currentIndex()));
 }
 
-QString TerminalPanel::transcript() const
+void TerminalPanel::remove(TerminalView *view)
 {
-    const int index = m_sessionsCombo->currentIndex();
-    if (index < 0 || index >= m_sessions.size())
-        return {};
-    const TerminalView *view = m_sessions.at(index).view;
-    return view != nullptr ? view->transcript() : QString();
-}
-
-void TerminalPanel::sendInput(const QString &text)
-{
-    m_sessions.at(m_sessionsCombo->currentIndex()).pty->writeInput(text.toUtf8());
-}
-
-TerminalPanel::Launch TerminalPanel::launchFor(const QString &directory) const
-{
-    const WslPath::LinuxPath linux = WslPath::toLinux(directory);
-    if (linux.valid()) {
-        return {WslPath::executable(),
-                {QStringLiteral("-d"), linux.distro, QStringLiteral("--cd"), linux.path},
-                QString(),
-                linux.distro};
-    }
-    return {kPowerShell,
-            {QStringLiteral("-NoLogo"), QStringLiteral("-NoExit")},
-            directory,
-            QStringLiteral("PowerShell")};
-}
-
-QString TerminalPanel::uniqueLabel(const QString &base, int ignoreIndex) const
-{
-    const auto taken = [this, ignoreIndex](const QString &label) {
-        for (int i = 0; i < m_sessionsCombo->count(); ++i) {
-            if (i != ignoreIndex && m_sessionsCombo->itemText(i) == label)
-                return true;
-        }
-        return false;
-    };
-    if (!taken(base))
-        return base;
-    for (int number = 2;; ++number) {
-        const QString candidate = base + QLatin1Char(' ') + QString::number(number);
-        if (!taken(candidate))
-            return candidate;
-    }
-}
-
-void TerminalPanel::openSession()
-{
-    const Launch launch = launchFor(m_directory ? m_directory() : QString());
-    auto *view = new TerminalView;
-    view->setContentsMargins(kTerminalPaddingX, kTerminalPaddingY, kTerminalPaddingX, kTerminalPaddingY);
-    view->setColors(m_foreground, m_background, m_selection, m_palette);
-    auto *pty = new ConPtySession(this);
-    connect(pty, &ConPtySession::readyRead, view, &TerminalView::pushBytes);
-    connect(view, &TerminalView::inputGenerated, pty, &ConPtySession::writeInput);
-    connect(view, &TerminalView::resized, pty, &ConPtySession::resize);
-
-    m_sessions.append({pty, view, launch.label, QString()});
-    m_stack->addWidget(view);
-    m_sessionsCombo->addItem(nameFor(m_sessions.size() - 1));
-    m_sessionsCombo->setCurrentIndex(m_sessionsCombo->count() - 1);
-    updateButtons();
-
-    QTimer::singleShot(0, view, [pty, view, launch] {
-        view->syncSize();
-        pty->start(launch.program, launch.arguments, launch.workingDirectory, view->rows(), view->cols());
-        view->setFocus();
-    });
-}
-
-void TerminalPanel::restartCurrent()
-{
-    const int index = m_sessionsCombo->currentIndex();
-    if (index < 0 || index >= m_sessions.size())
-        return;
-    Session &session = m_sessions[index];
-    session.pty->stop();
-    session.view->reset();
-    const Launch launch = launchFor(m_directory ? m_directory() : QString());
-    session.label = launch.label;
-    m_sessionsCombo->setItemText(index, nameFor(index));
-    session.view->syncSize();
-    session.pty->start(launch.program, launch.arguments, launch.workingDirectory, session.view->rows(),
-                       session.view->cols());
-    session.view->setFocus();
-}
-
-void TerminalPanel::closeCurrent()
-{
-    const int index = m_sessionsCombo->currentIndex();
-    if (index < 0 || index >= m_sessions.size())
-        return;
-    Session session = m_sessions.takeAt(index);
-    session.pty->stop();
+    const int index = m_views.indexOf(view);
+    m_views.removeAt(index);
     m_sessionsCombo->blockSignals(true);
     m_sessionsCombo->removeItem(index);
     m_sessionsCombo->blockSignals(false);
-    m_stack->removeWidget(session.view);
-    session.view->deleteLater();
-    session.pty->deleteLater();
+    m_stack->removeWidget(view);
     if (m_sessionsCombo->currentIndex() >= 0)
         showSession(m_sessionsCombo->currentIndex());
     updateButtons();
 }
 
+void TerminalPanel::moveCurrentToTab()
+{
+    TerminalView *view = current();
+    remove(view);
+    emit tabRequested(view);
+}
+
 void TerminalPanel::showSession(int index)
 {
-    if (index < 0 || index >= m_sessions.size())
+    if (index < 0)
         return;
-    m_stack->setCurrentWidget(m_sessions.at(index).view);
-    m_sessions.at(index).view->syncSize();
-    m_sessions.at(index).view->setFocus();
+    TerminalView *view = m_views.at(index);
+    m_stack->setCurrentWidget(view);
+    view->syncSize();
+    view->setFocus();
 }
 
 void TerminalPanel::updateButtons()
 {
-    const bool any = !m_sessions.isEmpty();
+    const bool any = !m_views.isEmpty();
+    m_moveToTab->setEnabled(any);
     m_restart->setEnabled(any);
     m_closeSession->setEnabled(any);
     m_sessionsCombo->setEnabled(any);

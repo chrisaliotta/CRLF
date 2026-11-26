@@ -9,7 +9,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
-BottomPanel::BottomPanel(QWidget *parent)
+BottomPanel::BottomPanel(TerminalSessions *sessions, QWidget *parent)
     : QWidget(parent)
 {
     setAttribute(Qt::WA_StyledBackground, true);
@@ -37,7 +37,7 @@ BottomPanel::BottomPanel(QWidget *parent)
 
     m_output = new OutputPanel(this);
     m_problems = new ProblemsPanel(this);
-    m_terminal = new TerminalPanel(this);
+    m_terminal = new TerminalPanel(sessions, this);
     m_stack = new QStackedWidget(this);
     m_stack->addWidget(m_output);
     m_stack->addWidget(m_problems);
@@ -75,17 +75,6 @@ QSize BottomPanel::sizeHint() const
     return {800, 220};
 }
 
-void BottomPanel::setDirectoryProvider(std::function<QString()> provider)
-{
-    m_terminal->setDirectoryProvider(std::move(provider));
-}
-
-void BottomPanel::setColors(const QColor &foreground, const QColor &background, const QColor &selection,
-                            const QList<QColor> &palette)
-{
-    m_terminal->setColors(foreground, background, selection, palette);
-}
-
 void BottomPanel::showTerminal()
 {
     m_terminal->ensureSession();
@@ -103,11 +92,6 @@ void BottomPanel::hideTerminal()
 {
     if (m_stack->currentWidget() == m_terminal)
         hide();
-}
-
-void BottomPanel::closeSessions()
-{
-    m_terminal->closeSessions();
 }
 
 void BottomPanel::presentOutput()

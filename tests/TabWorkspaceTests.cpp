@@ -6,7 +6,8 @@
 // must not cost: a write that fails, or text typed while a write is running,
 // leaves the tab modified, and saves of one file land in order. These are
 // the paths a user's work can be lost on, so they are pinned with a real
-// folder and the real widgets. The window is not shown; the suite runs on
+// folder and the real widgets. The last case confirms that a terminal shown
+// in a tab stays out of the session the tabs are restored from. The window is not shown; the suite runs on
 // Qt's offscreen platform. See docs/decisions/0022-save-runs-off-the-ui-thread.md.
 
 #include "editor/CodeEditor.h"
@@ -15,6 +16,7 @@
 #include "process/ProcessOrchestrator.h"
 #include "syntax/LanguageRegistry.h"
 #include "syntax/Theme.h"
+#include "terminal/TerminalView.h"
 #include "workspace/TabWorkspace.h"
 
 #include <QAbstractButton>
@@ -261,6 +263,22 @@ private slots:
         QCOMPARE(m_tabs->currentHexView()->data(), QByteArray("one\n"));
         QCOMPARE(m_tabs->documentCount(), 1);
         QCOMPARE(m_tabs->fileFor(m_tabs->currentWidget()).path(), m_path);
+    }
+
+    // A terminal in a tab is not a document. The session must leave it
+    // out: a shell cannot be started again where it left off, so a tab
+    // restored for it would come back as an empty document under the
+    // terminal's name.
+    void aTerminalTabIsNotKeptInTheSession()
+    {
+        auto *terminal = new TerminalView;
+        m_tabs->addTerminalPage(terminal, QStringLiteral("PowerShell"));
+        QCOMPARE(m_tabs->currentWidget(), terminal);
+        QCOMPARE(m_tabs->documentCount(), 1);
+
+        const Session session = m_tabs->captureSession();
+        QCOMPARE(session.tabs.size(), 1);
+        QCOMPARE(session.tabs.first().path, m_path);
     }
 
 private:

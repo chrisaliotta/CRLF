@@ -167,13 +167,15 @@ Write a variable as `${name}` inside `command`. The value is taken when the comm
 | `${column}` | Cursor column, starting at 1 |
 | `${selection}` | The selected text |
 | `${buffer}` | Path of a UTF-8 file written for this launch. The file is the focused editor's text, including unsaved edits. Empty in the hex view, and when the command does not name it |
-| `${terminal}` | Path of a UTF-8 file written for this launch. The file is the current terminal session: scrollback, then the screen, as plain text. Empty when no session is open |
+| `${terminal}` | Path of a UTF-8 file written for this launch. The file is the terminal last used, in the Terminal panel or in a tab: scrollback, then the screen, as plain text. Empty when no terminal is open |
 | `${language}` | Language of the focused document. The hex view reports `Hex` |
 | `${project}` | The project root: the folder that holds the `.crlf` files. Empty when only `application.crlf` applies |
 | `${folder}` | Folder the explorer is scoped to |
 | `${cwd}` | This command's working directory, after `cwd` is resolved |
 | `${programDir}` | The folder beside the program that holds `styles`, `themes`, and `scripts`: the build folder for a dev build, the install folder otherwise. The shipped agent is `"${programDir}/scripts/agent/crlf_agent.py"` |
 | `${appDir}` | The application's `.crlf` folder, `%APPDATA%\CRLF\CRLF\.crlf`, which holds the `scripts`, `keys`, and `rules` shared by every workspace. A key file there is `"${appDir}/keys/openai"` |
+
+A `.crlf` file can define names of its own under `variables` and use them the same way; a workspace file overrides one by defining it again. Those are filled in when the file is read, and cannot reuse a name from this table. See [crlf.md](crlf.md#variables).
 
 `${file}`, `${fileDir}`, and `${relativeFile}` are empty when the focused document has never been saved. `${line}`, `${column}`, and `${selection}` are empty in the hex view.
 

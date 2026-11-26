@@ -1,85 +1,61 @@
 #pragma once
 
-#include <QColor>
 #include <QList>
-#include <QStringList>
 #include <QWidget>
 
-#include <functional>
-
-class ConPtySession;
 class QComboBox;
 class QStackedWidget;
 class QTimer;
 class QToolButton;
+class TerminalSessions;
 class TerminalView;
 
-// Several shells. Each keeps running while another is on screen.
-// Double-clicking the session name renames it; an empty name restores the
-// shell's own label.
+// The shells docked under the editor: a list to pick one from and the view
+// of the one picked. Each keeps running while another is on screen. The
+// shells themselves belong to TerminalSessions; a shell moved to a tab
+// leaves this panel and goes on running. Double-clicking the session name
+// renames it; an empty name restores the shell's own label.
 class TerminalPanel : public QWidget
 {
     Q_OBJECT
 
 public:
-    explicit TerminalPanel(QWidget *parent = nullptr);
+    explicit TerminalPanel(TerminalSessions *sessions, QWidget *parent = nullptr);
 
-    void setDirectoryProvider(std::function<QString()> provider);
-    void setColors(const QColor &foreground, const QColor &background, const QColor &selection,
-                   const QList<QColor> &palette);
+    // Opens a shell when none is docked here.
     void ensureSession();
     void focusCurrent();
-    void closeSessions();
-    // Plain text of the session on screen: scrollback, then the visible rows.
-    QString transcript() const;
-    int sessionCount() const { return m_sessions.size(); }
-    // Types `text` into the session on screen, as if it were keyed in.
-    void sendInput(const QString &text);
+    // No shell is docked here: none is open, or each is in a tab.
+    bool isEmpty() const { return m_views.isEmpty(); }
+    // Docks a running shell here and shows it, as when it comes back from a tab.
+    void add(TerminalView *view);
+
+signals:
+    // Move to Tab. The view has left the panel and wants a tab.
+    void tabRequested(TerminalView *view);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    // `label` names the shell that was launched. `alias` is the name the
-    // user gave it, and replaces the label while it is not empty.
-    struct Session
-    {
-        ConPtySession *pty = nullptr;
-        TerminalView *view = nullptr;
-        QString label;
-        QString alias;
-    };
-
-    struct Launch
-    {
-        QString program;
-        QStringList arguments;
-        QString workingDirectory;
-        QString label;
-    };
-
-    Launch launchFor(const QString &directory) const;
-    QString uniqueLabel(const QString &base, int ignoreIndex) const;
-    QString nameFor(int index) const;
+    TerminalView *current() const;
     void beginRename();
     // `commit` keeps the typed name; otherwise the name shown before is restored.
     void endRename(bool commit);
-    void openSession();
-    void restartCurrent();
-    void closeCurrent();
+    // Takes the view out of the list and the stack. The shell is untouched.
+    void remove(TerminalView *view);
+    void moveCurrentToTab();
     void showSession(int index);
     void updateButtons();
 
-    std::function<QString()> m_directory;
-    QColor m_foreground = Qt::white;
-    QColor m_background = QColor(0x1e, 0x1e, 0x1e);
-    QColor m_selection = QColor(0x26, 0x4f, 0x78);
-    QList<QColor> m_palette;
-    QList<Session> m_sessions;
+    TerminalSessions *m_sessions;
+    // In the order of the list.
+    QList<TerminalView *> m_views;
     QComboBox *m_sessionsCombo = nullptr;
     // A click on the name opens the list once a double-click can no longer follow.
     QTimer *m_openList = nullptr;
     QStackedWidget *m_stack = nullptr;
+    QToolButton *m_moveToTab = nullptr;
     QToolButton *m_restart = nullptr;
     QToolButton *m_closeSession = nullptr;
 };

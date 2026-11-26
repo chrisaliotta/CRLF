@@ -660,6 +660,8 @@ void ExplorerPanel::showContextMenu(const QPoint &pos)
     if (onFolder) {
         menu.addAction(QStringLiteral("Scope to This Folder"), this, [this, path] { setRootPath(path); });
         menu.addAction(QStringLiteral("Open in New Window"), this, [this, path] { emit newWindowRequested(path); });
+        menu.addAction(QStringLiteral("New Agent Scoped to This Folder"), this,
+                       [this, path] { emit agentScopeRequested(path); });
     }
     menu.addAction(QStringLiteral("Scope to Parent Folder"), this, &ExplorerPanel::scopeToParent)
         ->setEnabled(m_parentButton->isEnabled());
@@ -704,6 +706,8 @@ void ExplorerPanel::showContextMenu(const QPoint &pos)
             else
                 QDesktopServices::openUrl(QUrl::fromLocalFile(m_rootPath));
         });
+        if (onItem && !onFolder)
+            menu.addAction(QStringLiteral("Attach to Agent"), this, [this, path] { emit attachRequested(path); });
         menu.addSeparator();
         if (onItem) {
             menu.addAction(QStringLiteral("Cut"), this, [this, path] { setClipboard(path, true); });

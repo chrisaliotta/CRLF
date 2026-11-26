@@ -1,8 +1,8 @@
 #include "app/MainWindow.h"
 
-#include "agent/AgentController.h"
-#include "agent/AgentHost.h"
-#include "agent/AgentPanel.h"
+#include "agent/AgentDock.h"
+#include "agent/AgentGraphView.h"
+#include "agent/AgentHub.h"
 #include "agent/AgentSession.h"
 #include "app/ChromeStyle.h"
 #include "app/TitleBar.h"
@@ -31,6 +31,8 @@
 #include "services/SyntaxRunner.h"
 #include "syntax/LanguageDefinition.h"
 #include "terminal/TerminalPanel.h"
+#include "terminal/TerminalSessions.h"
+#include "terminal/TerminalView.h"
 #include "workspace/BottomPanel.h"
 #include "workspace/FindBar.h"
 #include "workspace/OutputPanel.h"
@@ -55,6 +57,7 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTextCursor>
@@ -111,18 +114,15 @@ MainWindow::MainWindow(WindowManager *manager)
     m_completionSession = new CompletionSession;
     m_commandRunner = new CommandRunner;
     m_gitClient = new GitClient;
-    m_agentSession = new AgentSession;
     m_orchestrator->moveToThread(m_thread);
     m_syntaxRunner->moveToThread(m_thread);
     m_completionSession->moveToThread(m_thread);
     m_commandRunner->moveToThread(m_thread);
     m_gitClient->moveToThread(m_thread);
-    m_agentSession->moveToThread(m_thread);
     m_syntaxRunner->setOrchestrator(m_orchestrator);
     m_completionSession->setOrchestrator(m_orchestrator);
     m_commandRunner->setOrchestrator(m_orchestrator);
     m_gitClient->setOrchestrator(m_orchestrator);
-    m_agentSession->setOrchestrator(m_orchestrator);
 
     m_tabs = new TabWorkspace(m_manager->registry(), startupTheme, m_orchestrator, this);
     m_findBar = new FindBar(this);
@@ -130,8 +130,8 @@ MainWindow::MainWindow(WindowManager *manager)
     m_explorer = new ExplorerPanel(this);
     m_explorer->setOrchestrator(m_orchestrator);
     m_explorer->hide();
-    m_bottom = new BottomPanel(this);
-    m_bottom->setDirectoryProvider([this] {
+    // A new shell starts in the scoped folder, or beside the file in front.
+    m_terminals = new TerminalSessions([this] {
         QString directory = m_explorer->rootPath();
         if (directory.isEmpty() && m_tabs->documentCount() > 0) {
             const QString path = m_tabs->fileFor(m_tabs->currentWidget()).path();
@@ -139,9 +139,8 @@ MainWindow::MainWindow(WindowManager *manager)
                 directory = QFileInfo(path).absolutePath();
         }
         return directory;
-    });
-    m_agentPanel = new AgentPanel(this);
-    m_agentPanel->hide();
+    }, this);
+    m_bottom = new BottomPanel(m_terminals, this);
     m_sourceControl = new SourceControl(m_orchestrator, m_gitClient, this);
     m_sourcePanel = new SourceControlPanel(m_sourceControl, this);
     m_sourcePanel->hide();
@@ -153,7 +152,20 @@ MainWindow::MainWindow(WindowManager *manager)
     m_syntaxRunner->setLaunchAllowed(allowed);
     m_completionSession->setLaunchAllowed(allowed);
     m_commandRunner->setLaunchAllowed(allowed);
-    m_agentSession->setLaunchAllowed(allowed);
+    // The window's agents. Each one's session is made when it is opened
+    // and lives on the orchestrator's thread like the clients above.
+    AgentHub::Services agentServices;
+    agentServices.orchestrator = m_orchestrator;
+    agentServices.thread = m_thread;
+    agentServices.tabs = m_tabs;
+    agentServices.sourceControl = m_sourceControl;
+    agentServices.terminals = m_terminals;
+    agentServices.output = m_bottom->output();
+    agentServices.variables = [this] { return variablesFor(m_tabs->currentWidget()); };
+    agentServices.launchAllowed = allowed;
+    m_agentHub = new AgentHub(agentServices, &m_router, this);
+    m_agentDock = new AgentDock(m_agentHub, this);
+    m_agentDock->hide();
     m_thread->start();
 
     buildLayout();
@@ -190,9 +202,14 @@ MainWindow::~MainWindow()
     // that is already ending. Left to ~QWidget, the tabs would be destroyed
     // after the orchestrator and call into freed memory.
     m_findBar->setEditor(nullptr);
-    // The agent host answers with the tabs, so it goes before them.
-    delete m_agents;
-    m_agents = nullptr;
+    // A terminal view loses the keyboard as it is destroyed, with the tabs
+    // or with the panel, and that must not reach refreshStatus now.
+    m_terminals->disconnect(this);
+    // The agents' hosts answer with the tabs, so they go before them. The
+    // sessions are left for the orchestrator's thread to stop and delete.
+    const QList<AgentSession *> agentSessions = m_agentHub->sessions();
+    delete m_agentHub;
+    m_agentHub = nullptr;
     // The controllers listen to the tabs and outlive them. Removing a tab's
     // pages changes the current tab, which must not reach them now.
     m_tabs->disconnect();
@@ -200,16 +217,17 @@ MainWindow::~MainWindow()
     m_tabs = nullptr;
 
     QThread *uiThread = QThread::currentThread();
-    QMetaObject::invokeMethod(m_orchestrator, [this, uiThread] {
+    QMetaObject::invokeMethod(m_orchestrator, [this, uiThread, agentSessions] {
         m_commandRunner->stopAll();
         m_syntaxRunner->cancelAll();
         m_completionSession->stop();
-        m_agentSession->stop();
+        for (AgentSession *session : agentSessions)
+            session->stop();
         m_gitClient->cancelAll();
         m_orchestrator->shutdown();
         delete m_syntaxRunner;
         delete m_completionSession;
-        delete m_agentSession;
+        qDeleteAll(agentSessions);
         delete m_commandRunner;
         delete m_gitClient;
         m_orchestrator->moveToThread(uiThread);
@@ -234,7 +252,7 @@ void MainWindow::buildLayout()
     splitter->setChildrenCollapsible(false);
     splitter->addWidget(m_sidebar);
     splitter->addWidget(m_tabs);
-    splitter->addWidget(m_agentPanel);
+    splitter->addWidget(m_agentDock);
     splitter->setStretchFactor(1, 1);
 
     auto *vertical = new QSplitter(Qt::Vertical, this);
@@ -276,6 +294,16 @@ void MainWindow::buildStatusBar()
     m_languageLabel = new QLabel(this);
     m_encodingLabel = new QLabel(this);
     m_eolLabel = new QLabel(this);
+    // Shown only while an agent has autopilot on, so the state is in sight
+    // whichever panels are open. A click switches it off for all of them.
+    m_autopilotIndicator = new QToolButton(this);
+    m_autopilotIndicator->setObjectName(QStringLiteral("autopilotIndicator"));
+    m_autopilotIndicator->setToolTip(QStringLiteral(
+        "An agent is using the terminal without asking. Click to switch autopilot off for every agent. "
+        "Shift+Pause stops them all."));
+    m_autopilotIndicator->hide();
+    connect(m_autopilotIndicator, &QToolButton::clicked, m_agentHub, &AgentHub::autopilotOff);
+    statusBar()->addPermanentWidget(m_autopilotIndicator);
     statusBar()->addPermanentWidget(m_completionLabel);
     statusBar()->addPermanentWidget(m_languageLabel);
     statusBar()->addPermanentWidget(m_encodingLabel);
@@ -309,20 +337,13 @@ void MainWindow::buildControllers()
     connect(m_completion, &CompletionController::statusChanged, this, &MainWindow::refreshCompletionStatus);
 
     m_commands = new CommandController(m_commandRunner, m_orchestrator, m_tabs, m_bottom->output(),
-                                       m_bottom->terminal(), m_menuBar, m_runMenu, &m_router,
+                                       m_terminals, m_menuBar, m_runMenu, &m_router,
                                        [this] { return variablesFor(m_tabs->currentWidget()); },
                                        [this](const QString &name) { return m_project->allowsCommand(name); }, this);
 
     m_git = new GitController(m_sourceControl, m_sourcePanel, m_gitClient, m_tabs, m_bottom->output(), &m_router,
                               this);
     connect(m_git, &GitController::message, this, showMessage);
-
-    auto *agentHost = new AgentHost(m_agentSession, m_agentPanel, m_tabs, m_sourceControl, m_bottom->terminal(),
-                                    m_orchestrator, this);
-    m_agents = new AgentController(m_agentSession, agentHost, m_agentPanel, m_tabs, m_bottom->output(),
-                                   m_orchestrator, &m_router,
-                                   [this] { return variablesFor(m_tabs->currentWidget()); }, this);
-    agentHost->setParent(m_agents);
 
     connect(m_orchestrator, &ProcessOrchestrator::recordsChanged, this,
             [this](const QList<ProcessRecord> &live, const QList<ProcessRecord> &recent) {
@@ -527,7 +548,9 @@ void MainWindow::buildMenus()
     view->addAction(m_actions.explorer);
     view->addAction(m_actions.sourceControl);
     view->addAction(m_actions.agent);
+    view->addAction(m_actions.agentGraph);
     view->addAction(m_actions.terminal);
+    view->addAction(m_actions.newTerminalTab);
     view->addAction(m_actions.processes);
     view->addSeparator();
     view->addAction(m_actions.wordWrap);
@@ -642,8 +665,19 @@ void MainWindow::connectActions()
     connect(m_actions.undo, &QAction::triggered, this, [this] { m_tabs->currentEditor()->undo(); });
     connect(m_actions.redo, &QAction::triggered, this, [this] { m_tabs->currentEditor()->redo(); });
     connect(m_actions.cut, &QAction::triggered, this, [this] { m_tabs->currentEditor()->cut(); });
-    connect(m_actions.copy, &QAction::triggered, this, [this] { m_tabs->currentEditor()->copy(); });
-    connect(m_actions.paste, &QAction::triggered, this, [this] { m_tabs->currentEditor()->paste(); });
+    // Copy and Paste go to the terminal in use, and to the editor otherwise.
+    connect(m_actions.copy, &QAction::triggered, this, [this] {
+        if (TerminalView *terminal = activeTerminal())
+            terminal->copySelection();
+        else
+            m_tabs->currentEditor()->copy();
+    });
+    connect(m_actions.paste, &QAction::triggered, this, [this] {
+        if (TerminalView *terminal = activeTerminal())
+            terminal->pasteClipboard();
+        else
+            m_tabs->currentEditor()->paste();
+    });
     connect(m_actions.find, &QAction::triggered, this, [this] { m_findBar->open(); });
     connect(m_actions.gotoLine, &QAction::triggered, this, &MainWindow::gotoLine);
 
@@ -660,12 +694,30 @@ void MainWindow::connectActions()
         updateSidebar();
     });
     connect(m_actions.agent, &QAction::toggled, this, [this](bool visible) {
-        m_agentPanel->setVisible(visible);
+        m_agentDock->setVisible(visible);
         if (!visible)
             return;
-        m_agents->ensureStarted();
-        m_agentPanel->focusInput();
+        m_agentHub->ensureOne();
+        m_agentDock->focusInput();
     });
+    connect(m_actions.agentGraph, &QAction::triggered, this, &MainWindow::showAgentGraph);
+    // The autopilot controls are on the Agent panel. These two are their
+    // keys, which are on no menu: they belong to the window so that they
+    // work wherever the keyboard is.
+    addAction(m_actions.autopilot);
+    addAction(m_actions.agentStop);
+    connect(m_actions.autopilot, &QAction::triggered, this, [this] {
+        if (m_agentDock->current() != 0)
+            m_agentHub->toggleAutopilot(m_agentDock->current());
+    });
+    connect(m_actions.agentStop, &QAction::triggered, m_agentHub, &AgentHub::stopAll);
+    connect(m_agentHub, &AgentHub::autopilotCountChanged, this, [this](int count) {
+        m_autopilotIndicator->setText(count > 1 ? QStringLiteral("Autopilot on (%1)").arg(count)
+                                                : QStringLiteral("Autopilot on"));
+        m_autopilotIndicator->setVisible(count > 0);
+    });
+    connect(m_agentHub, &AgentHub::refused, this,
+            [this](const QString &message) { statusBar()->showMessage(message, kMessageMs); });
     connect(m_actions.terminal, &QAction::toggled, this, [this](bool visible) {
         withoutEcho(m_syncingTerminal, [this, visible] {
             if (visible)
@@ -673,6 +725,10 @@ void MainWindow::connectActions()
             else
                 m_bottom->hideTerminal();
         });
+    });
+    connect(m_actions.newTerminalTab, &QAction::triggered, this, [this] {
+        TerminalView *view = m_terminals->open();
+        m_tabs->addTerminalPage(view, m_terminals->name(view));
     });
     connect(m_actions.processes, &QAction::toggled, this, [this](bool visible) {
         withoutEcho(m_syncingProcesses, [this, visible] {
@@ -738,6 +794,26 @@ void MainWindow::connectPanels()
         withoutEcho(m_syncingTerminal, [this, visible] { m_actions.terminal->setChecked(visible); });
     });
 
+    // A shell moves between the Terminal panel and a tab as the same view,
+    // so it keeps running and keeps its scrollback.
+    connect(m_bottom->terminal(), &TerminalPanel::tabRequested, this, [this](TerminalView *view) {
+        m_tabs->addTerminalPage(view, m_terminals->name(view));
+        // The last docked shell has left, and an empty panel shows nothing.
+        if (m_bottom->terminal()->isEmpty())
+            m_actions.terminal->setChecked(false);
+    });
+    connect(m_tabs, &TabWorkspace::terminalDockRequested, this, [this](TerminalView *view) {
+        m_bottom->terminal()->add(view);
+        m_bottom->showTerminal();
+    });
+    connect(m_tabs, &TabWorkspace::terminalClosed, m_terminals, &TerminalSessions::close);
+    connect(m_tabs, &TabWorkspace::terminalRenamed, m_terminals, &TerminalSessions::rename);
+    connect(m_terminals, &TerminalSessions::renamed, this, [this](TerminalView *view) {
+        m_tabs->setTerminalTitle(view, m_terminals->name(view));
+    });
+    // Edit > Copy and Paste follow the keyboard into and out of a terminal.
+    connect(m_terminals, &TerminalSessions::focusChanged, this, &MainWindow::refreshStatus);
+
     connect(m_explorer, &ExplorerPanel::rootPathChanged, this, [this](const QString &path) {
         m_actions.copyApplicationFiles->setEnabled(!path.isEmpty());
         if (path != m_scopedRoot) {
@@ -760,7 +836,38 @@ void MainWindow::connectPanels()
         });
     });
 
-    connect(m_agentPanel, &AgentPanel::closeRequested, this, [this] { m_actions.agent->setChecked(false); });
+    connect(m_agentDock, &AgentDock::closeRequested, this, [this] { m_actions.agent->setChecked(false); });
+    connect(m_agentDock, &AgentDock::graphRequested, this, &MainWindow::showAgentGraph);
+    // The Agent panel opens, with a conversation if it had none, so the
+    // attached file is seen above the prompt of the one in front.
+    connect(m_explorer, &ExplorerPanel::attachRequested, this, [this](const QString &path) {
+        m_actions.agent->setChecked(true);
+        if (m_agentDock->current() != 0)
+            m_agentHub->attach(m_agentDock->current(), {path});
+    });
+    // A new conversation with the entry last used, held to the folder.
+    connect(m_explorer, &ExplorerPanel::agentScopeRequested, this, [this](const QString &folder) {
+        if (m_agentHub->entries().isEmpty()) {
+            statusBar()->showMessage(QStringLiteral("No agent is set up for this project."), kMessageMs);
+            return;
+        }
+        if (m_agentHub->open(m_agentHub->defaultEntry(), folder) != 0)
+            m_actions.agent->setChecked(true);
+    });
+}
+
+void MainWindow::showAgentGraph()
+{
+    if (m_agentGraph.isNull()) {
+        m_agentGraph = new AgentGraphView(m_agentHub, m_manager->theme(), this);
+        // A click on an agent brings its conversation to the front of the
+        // Agent panel, which opens if it was closed.
+        connect(m_agentGraph, &AgentGraphView::openRequested, this, [this](int id) {
+            m_actions.agent->setChecked(true);
+            m_agentDock->bringToFront(id);
+        });
+    }
+    m_tabs->showToolPage(m_agentGraph, QStringLiteral("Agents"));
 }
 
 void MainWindow::connectGit()
@@ -983,7 +1090,9 @@ void MainWindow::copyApplicationFiles()
 void MainWindow::applyTheme(const Theme *theme)
 {
     m_tabs->setTheme(theme);
-    m_bottom->setColors(theme->foreground, theme->background, theme->selection, theme->terminal);
+    if (!m_agentGraph.isNull())
+        m_agentGraph->setTheme(theme);
+    m_terminals->setColors(theme->foreground, theme->background, theme->selection, theme->terminal);
     m_explorer->setGitColors(theme->gitAdded, theme->gitModified, theme->gitDeleted, theme->gitConflicted);
     m_sourcePanel->setToneColors(theme->gitAdded, theme->gitModified, theme->gitDeleted, theme->gitConflicted);
     setStyleSheet(chromeStyleSheet(*theme));
@@ -994,8 +1103,23 @@ void MainWindow::applyTheme(const Theme *theme)
         action->setChecked(action->text() == theme->name);
 }
 
+TerminalView *MainWindow::activeTerminal() const
+{
+    if (auto *focused = qobject_cast<TerminalView *>(focusWidget()))
+        return focused;
+    return qobject_cast<TerminalView *>(m_tabs->currentWidget());
+}
+
 void MainWindow::refreshStatus()
 {
+    // Whatever the tab in front leaves enabled, a terminal in use takes
+    // Copy and Paste.
+    const auto terminalActions = qScopeGuard([this] {
+        if (activeTerminal() == nullptr)
+            return;
+        m_actions.copy->setEnabled(true);
+        m_actions.paste->setEnabled(true);
+    });
     QWidget *page = m_tabs->currentWidget();
     if (m_tabs->isToolPage(page)) {
         setWindowTitle(QStringLiteral("%1 - %2").arg(m_tabs->titleFor(page), QCoreApplication::applicationName()));
@@ -1070,7 +1194,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
             return;
         }
     }
-    m_bottom->closeSessions();
+    m_terminals->closeAll();
     m_commands->stopAll();
     m_syntax->stopAll();
     m_git->stopAll();
@@ -1161,9 +1285,9 @@ void MainWindow::applyExecutables(const Project &project, bool restart)
     m_completion->setProject(project.autocomplete, held(QStringLiteral("autocomplete")), project.directory, restart);
     if (restart)
         restartServices();
-    m_agents->setAgents(m_project->startableAgents(project));
+    m_agentHub->setAgents(m_project->startableAgents(project));
     if (m_actions.agent->isChecked())
-        m_agents->ensureStarted();
+        m_agentHub->ensureOne();
     m_commands->setCommands(project.commands, held);
     m_actions.workspaceScripts->setEnabled(!m_project->directory().isEmpty());
 }

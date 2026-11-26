@@ -369,6 +369,8 @@ class FakeContext:
 
     def __init__(self, cwd, texts=None):
         self.cwd = cwd
+        # No folder scope: the session sees the whole project.
+        self.scope = None
         self.texts = texts or {}
         self.requests = []
 
@@ -661,6 +663,8 @@ class AgentTests(TemporaryFolderTest):
         self.answers = {}
         self.requests = []
         self.next_id = 0
+        # What session/new carries besides the folder, such as CRLF's _meta.
+        self.new_session = {}
 
     def start(self, *flags, client="CRLF"):
         """Starts the agent with these flags, for a client of this name, and
@@ -675,7 +679,7 @@ class AgentTests(TemporaryFolderTest):
         threading.Thread(target=lambda: [self.log.put(line.decode()) for line in self.agent.stderr],
                          daemon=True).start()
         self.call("initialize", {"protocolVersion": 1, "clientInfo": {"name": client}})
-        created, _ = self.call("session/new", {"cwd": self.folder, "mcpServers": []})
+        created, _ = self.call("session/new", dict({"cwd": self.folder, "mcpServers": []}, **self.new_session))
         self.session = created["result"].get("sessionId") if "result" in created else None
         return created
 
@@ -701,7 +705,9 @@ class AgentTests(TemporaryFolderTest):
                 return message, updates
             if "id" in message:
                 self.requests.append((message["method"], message["params"]))
-                self.send({"id": message["id"], "result": self.answers[message["method"]]})
+                # An answer that depends on the request, or on how many came before, is a function of the params.
+                answer = self.answers[message["method"]]
+                self.send({"id": message["id"], "result": answer(message["params"]) if callable(answer) else answer})
             else:
                 updates.append(message["params"]["update"])
 
@@ -721,7 +727,7 @@ class AgentTests(TemporaryFolderTest):
         created = self.start("--max-tokens", "1234")
         session = self.session
         options = {option["id"]: option for option in created["result"]["configOptions"]}
-        self.assertEqual(list(options), ["model", "max_tokens", "context_budget"])
+        self.assertEqual(list(options), ["model", "max_tokens", "orchestrate", "context_budget"])
         self.assertEqual(options["model"]["category"], "model")
         self.assertEqual([choice["value"] for choice in options["model"]["options"]], ["large", "small"])
         self.assertEqual(options["model"]["currentValue"], "small")
@@ -889,6 +895,168 @@ class AgentTests(TemporaryFolderTest):
         last = [json.loads(line) for line in self.agent.stdout]
         self.assertEqual([(message["method"], message["params"]["terminalId"]) for message in last],
                          [("terminal/release", "term-1")])
+
+    def test_send_terminal_returns_what_the_terminal_printed_once_it_is_quiet(self):
+        """The editor types into the user's terminal and answers at once: it
+        does not know when the command has finished. A tool that read the
+        terminal straight after typing would hand the model the echoed
+        command and nothing else, and the model would report a result the
+        command had not printed yet. So the tool reads until the text stops
+        changing, and returns what appeared from the prompt it typed at.
+        The terminal the model named is the one typed into and read, and
+        Enter is sent as the carriage return a keyboard sends."""
+        self.start()
+        screens = ["PS C:\\work>", "PS C:\\work> echo hi", "PS C:\\work> echo hi\nhi\nPS C:\\work>"]
+        reads = []
+
+        def read(params):
+            reads.append(params.get("terminal"))
+            return {"text": screens[min(len(reads), len(screens)) - 1]}
+        self.answers = {"_crlf/terminal/read": read, "_crlf/terminal/send": {}}
+        self.replies.append(tool_calls(("send_terminal", {"text": "echo hi", "terminal": "2"})))
+        ended, _ = self.prompt("run it in my terminal")
+        self.assertEqual(ended["result"], {"stopReason": "end_turn"})
+        sent = [params for method, params in self.requests if method == "_crlf/terminal/send"]
+        self.assertEqual([(params["terminal"], params["text"]) for params in sent], [("2", "echo hi\r")])
+        self.assertEqual(set(reads), {"2"})
+        self.assertEqual(tool_results(self.fake.posts[1]), ["PS C:\\work> echo hi\nhi\nPS C:\\work>"])
+
+    def test_a_scoped_session_keeps_its_own_tools_inside_the_scope(self):
+        """The editor refuses a scoped agent the files outside its scope,
+        but list_dir, file_search, grep_search, and codebase_search read the
+        disk in this process and never ask it. If they did not keep to the
+        scope themselves, the model would be handed the names and the text
+        of the very files the user fenced off. The scope arrives with
+        session/new; a session without one sees the whole project."""
+        write(self.folder, "ui/panel.py", "def draw_panel():\n    return 'needle'\n")
+        write(self.folder, "core/engine.py", "def run_engine():\n    return 'needle'\n")
+        self.new_session = {"_meta": {"crlf": {"scope": os.path.join(self.folder, "ui")}}}
+        self.start("--index", "grep")
+        self.replies.append(tool_calls(("list_dir", {}), ("file_search", {"query": "py"}),
+                                       ("grep_search", {"pattern": "needle"}),
+                                       ("codebase_search", {"query": "needle"}),
+                                       ("list_dir", {"path": "core"}), ("grep_search", {"pattern": "needle", "path": "."})))
+        ended, _ = self.prompt("look around")
+        self.assertEqual(ended["result"], {"stopReason": "end_turn"})
+        listed, found, grepped, searched, outside, above = tool_results(self.fake.posts[1])
+        self.assertEqual(listed, "panel.py")
+        self.assertEqual(found, "ui/panel.py")
+        self.assertEqual(grepped, "ui/panel.py:2: return 'needle'")
+        self.assertIn("ui/panel.py", searched)
+        self.assertNotIn("engine", searched)
+        self.assertIn("outside the folder you are scoped to", outside)
+        self.assertIn("outside the folder you are scoped to", above)
+        self.assertIn("You are scoped to the folder", self.fake.posts[0]["messages"][0]["content"])
+        self.stop()
+
+        self.new_session = {}
+        self.start("--index", "grep")
+        self.replies.append(tool_calls(("file_search", {"query": "py"})))
+        self.prompt("look around")
+        self.assertEqual(sorted(tool_results(self.fake.posts[-1])[0].split("\n")), ["core/engine.py", "ui/panel.py"])
+
+    def test_only_an_orchestrator_is_offered_the_agent_tools(self):
+        """Starting other agents multiplies what a conversation costs and
+        what it can touch, so the model is given the means only when the
+        entry asks for it with --orchestrator, and only by CRLF, which is
+        the client that answers and asks the user. A session without them
+        is told so: asked to "spawn two agents", a model that was not told
+        forked two background processes and reported them as agents, which
+        the user could neither see in the editor nor review."""
+        def offered():
+            return {tool["function"]["name"] for tool in self.fake.posts[-1]["tools"]}
+
+        def system():
+            return self.fake.posts[-1]["messages"][0]["content"]
+        self.start()
+        self.prompt("hello")
+        self.assertNotIn("spawn_agent", offered())
+        self.assertIn("You cannot start other agents", system())
+        self.stop()
+        self.start("--orchestrator", client="Another editor")
+        self.prompt("hello")
+        self.assertNotIn("spawn_agent", offered())
+        self.stop()
+        self.start("--orchestrator")
+        self.prompt("hello")
+        self.assertTrue({"spawn_agent", "wait_agent", "send_agent", "list_agents", "stop_agent"} <= offered())
+        self.assertNotIn("You cannot start other agents", system())
+
+    def test_orchestrate_is_switched_for_one_conversation(self):
+        """The user turns orchestration on and off in the Agent panel, for
+        the conversation in front, without editing a command line. The
+        session offers it to CRLF as a boolean option that starts where
+        --orchestrator put it and is marked as not to be remembered, so one
+        chat's choice does not switch it on for the agent's next chat. The
+        change reaches the model's next request: the tools appear, and the
+        prompt stops saying it cannot start agents. Another client, which
+        does not answer the tools, is not offered the switch."""
+        def option(options):
+            return {entry["id"]: entry for entry in options}.get("orchestrate")
+
+        def offered():
+            return {tool["function"]["name"] for tool in self.fake.posts[-1]["tools"]}
+        created = self.start()
+        switch = option(created["result"]["configOptions"])
+        self.assertEqual((switch["type"], switch["currentValue"]), ("boolean", False))
+        self.assertEqual(switch["_meta"], {"crlf": {"remember": False}})
+        self.prompt("hello")
+        self.assertNotIn("spawn_agent", offered())
+
+        changed, _ = self.call("session/set_config_option",
+                               {"sessionId": self.session, "configId": "orchestrate", "type": "boolean",
+                                "value": True})
+        self.assertTrue(option(changed["result"]["configOptions"])["currentValue"])
+        self.prompt("hello")
+        self.assertIn("spawn_agent", offered())
+        self.assertNotIn("You cannot start other agents", self.fake.posts[-1]["messages"][0]["content"])
+
+        refused, _ = self.call("session/set_config_option",
+                               {"sessionId": self.session, "configId": "orchestrate", "value": "yes"})
+        self.assertEqual(refused["error"]["code"], -32602)
+        self.call("session/set_config_option",
+                  {"sessionId": self.session, "configId": "orchestrate", "type": "boolean", "value": False})
+        self.prompt("hello")
+        self.assertNotIn("spawn_agent", offered())
+        self.stop()
+
+        created = self.start("--orchestrator")
+        self.assertTrue(option(created["result"]["configOptions"])["currentValue"])
+        self.stop()
+        created = self.start("--orchestrator", client="Another editor")
+        self.assertIsNone(option(created["result"]["configOptions"]))
+
+    def test_an_orchestrator_starts_an_agent_and_is_handed_its_answer(self):
+        """Dividing work is spawn_agent and then wait_agent. The agent is
+        started by the editor with the entry, the task, and the scope as an
+        absolute folder; the wait holds while the editor says the agent is
+        still in its turn, which includes waiting for the user, and then
+        gives the model how the turn ended and what the agent answered.
+        Without the wait the model would report on work that had not been
+        done yet."""
+        self.start("--orchestrator")
+        statuses = ["working", "waiting for the user", "ready"]
+
+        def listed(params):
+            status = statuses.pop(0) if len(statuses) > 1 else statuses[0]
+            return {"agents": [{"agentId": "7", "name": "tests", "agent": "Local", "scope": "", "status": status}]}
+        self.answers = {"_crlf/agent/spawn": {"agentId": "7"}, "_crlf/agent/list": listed,
+                        "_crlf/agent/wait": {"stopReason": "end_turn", "reply": "All 12 tests pass.", "status": "ready"}}
+        self.replies += [tool_calls(("spawn_agent", {"agent": "Local", "task": "Run the tests.", "name": "tests",
+                                                     "scope": "tests"})),
+                         tool_calls(("wait_agent", {"id": "7"}))]
+        ended, _ = self.prompt("check the tests")
+        self.assertEqual(ended["result"], {"stopReason": "end_turn"})
+        spawned = [params for method, params in self.requests if method == "_crlf/agent/spawn"][0]
+        self.assertEqual((spawned["agent"], spawned["task"], spawned["name"]), ("Local", "Run the tests.", "tests"))
+        self.assertEqual(os.path.normcase(spawned["scope"]), os.path.normcase(os.path.join(self.folder, "tests")))
+        self.assertIn("the id 7", tool_results(self.fake.posts[1])[0])
+        # The wait was not asked for until the agent's turn was over.
+        methods = [method for method, _ in self.requests]
+        self.assertEqual(methods.count("_crlf/agent/list"), 3)
+        self.assertEqual(methods[-1], "_crlf/agent/wait")
+        self.assertEqual(tool_results(self.fake.posts[2])[1],
+                         "The agent's turn ended: end_turn.\n\nAll 12 tests pass.")
 
     @needs_fts5
     def test_codebase_search_asks_the_index_built_in_the_background(self):

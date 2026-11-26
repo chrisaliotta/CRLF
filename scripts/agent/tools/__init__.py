@@ -8,8 +8,10 @@ here. Some tools exist only when the client is CRLF.
 
 Each area is a module with `register(registry, context)`. The context is the
 session: `cwd`, `request`, `show_terminal`, `record_write`, `writes`,
-`terminals`, `command_cwd`, `index`, `refresh_index`, and `rules`, the
-folders of rule files. A tool is a function `run(context, arguments)` that returns (text for the model, ACP tool-call
+`terminals`, `command_cwd`, `index`, `refresh_index`, `cancel`, the event
+set when the turn is cancelled, `rules`, the folders of rule files, `scope`,
+the folder the editor holds the session to, or None, and `orchestrator`,
+whether the tools that start other agents are offered. A tool is a function `run(context, arguments)` that returns (text for the model, ACP tool-call
 content, locations). Its definition carries `limit`, the characters of the
 text the model is given.
 """
@@ -54,6 +56,31 @@ def boolean(description):
 
 def full_path(context, path):
     return os.path.normpath(os.path.join(context.cwd, path or "."))
+
+
+def in_scope(context, full):
+    """Whether the absolute path `full` is in the session's scope. A session
+    with no scope has the whole disk, as the editor decides what it may do."""
+    if context.scope is None:
+        return True
+    scope, path = os.path.normcase(context.scope), os.path.normcase(full)
+    return path == scope or path.startswith(scope.rstrip(os.sep) + os.sep)
+
+
+def scoped_folder(context, path):
+    """The folder a tool that reads the disk itself is pointed at: `path`,
+    or the scope when it names none. The editor refuses a scoped agent the
+    files outside its scope; the tools that do not ask the editor keep to it
+    here, so the scope means the same for both."""
+    full = full_path(context, path) if path else (context.scope or context.cwd)
+    if not in_scope(context, full):
+        raise ToolError("%s is outside the folder you are scoped to, %s." % (full, context.scope))
+    return full
+
+
+def scoped_walk(context):
+    """walk(cwd), less the files outside the session's scope."""
+    return [path for path in walk(context.cwd) if in_scope(context, os.path.join(context.cwd, path))]
 
 
 def shown_path(context, path):
@@ -105,7 +132,7 @@ def read_text(path):
 
 
 # The modules use the names above, so they are imported after them.
-from . import context as context_tools, files, search, terminal  # noqa: E402
+from . import agents, context as context_tools, files, search, terminal, user_terminal  # noqa: E402
 
 
 class Tools:
@@ -117,7 +144,7 @@ class Tools:
         # The _crlf/ methods are offered only to the editor that answers them.
         self.crlf_client = crlf_client
         self.definitions = []
-        for module in (files, search, terminal, context_tools):
+        for module in (files, search, terminal, context_tools, user_terminal, agents):
             module.register(self, context)
         self.by_name = {d["name"]: d for d in self.definitions}
 

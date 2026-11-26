@@ -3,7 +3,7 @@
 import os
 import re
 
-from . import ToolError, boolean, full_path, integer, schema, shown_path, string, walk
+from . import ToolError, boolean, full_path, integer, schema, scoped_folder, scoped_walk, shown_path, string, walk
 
 # Lines read_file returns when the model names no limit.
 READ_LINES = 400
@@ -171,7 +171,7 @@ def delete_file(context, arguments):
 
 
 def list_dir(context, arguments):
-    root = full_path(context, arguments.get("path"))
+    root = scoped_folder(context, arguments.get("path"))
     depth = int(arguments.get("depth") or 2)
     lines = []
     folders = set()
@@ -220,7 +220,7 @@ def file_search(context, arguments):
     query = "".join(arguments["query"].lower().replace("\\", "/").split())
     if not query:
         raise ToolError("The query is empty.")
-    scored = [(score, path) for score, path in ((_path_score(query, path), path) for path in walk(context.cwd))
+    scored = [(score, path) for score, path in ((_path_score(query, path), path) for path in scoped_walk(context))
               if score is not None]
     scored.sort(key=lambda entry: (-entry[0], entry[1]))
     best = [path for _, path in scored[:FILE_SEARCH_RESULTS]]

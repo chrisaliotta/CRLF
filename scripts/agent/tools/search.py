@@ -10,7 +10,8 @@ import subprocess
 
 from index import GrepIndex
 
-from . import NO_WINDOW, ToolError, boolean, clip, full_path, read_text, schema, shown_path, string, walk
+from . import (NO_WINDOW, ToolError, boolean, clip, full_path, in_scope, read_text, schema, scoped_folder,
+               scoped_walk, shown_path, string, walk)
 
 GREP_MATCHES = 50
 GREP_LINE_LIMIT = 200
@@ -18,6 +19,8 @@ GREP_LINE_LIMIT = 200
 GREP_LIMIT = GREP_MATCHES * (GREP_LINE_LIMIT + 100)
 CODE_CHUNKS = 8
 CODE_LIMIT = 6000
+# How many times CODE_CHUNKS a scoped session asks the index for, before the passages outside its scope are dropped.
+SCOPED_FACTOR = 8
 
 
 def register(registry, context):
@@ -80,7 +83,7 @@ def _python_grep(pattern, root, glob, ignore_case):
 
 
 def grep_search(context, arguments):
-    root = full_path(context, arguments.get("path"))
+    root = scoped_folder(context, arguments.get("path"))
     grep = _ripgrep if shutil.which("rg") else _python_grep
     matches = grep(arguments["pattern"], root, arguments.get("glob"), arguments.get("ignore_case"))
     lines = ["%s:%d: %s" % (shown_path(context, path), number, line.strip()[:GREP_LINE_LIMIT])
@@ -98,9 +101,13 @@ def codebase_search(context, arguments):
     index = context.index
     note = ""
     if not index.ready:
-        index = GrepIndex(context.cwd, lambda: walk(context.cwd))
+        index = GrepIndex(context.cwd, lambda: scoped_walk(context))
         note = "[The index is still being built, so these are word matches. Search again later for better ones.]\n\n"
-    chunks = index.search(arguments["query"], CODE_CHUNKS)
+    # The index covers the project. A scoped session is given the best
+    # passages inside its scope, so more are asked for than are kept.
+    wanted = CODE_CHUNKS if context.scope is None else CODE_CHUNKS * SCOPED_FACTOR
+    chunks = [chunk for chunk in index.search(arguments["query"], wanted)
+              if in_scope(context, full_path(context, chunk[0]))][:CODE_CHUNKS]
     if not chunks:
         return note + "Nothing found.", [], []
     # Every passage gets the same share of the limit, less room for its heading, so the last one is not the one

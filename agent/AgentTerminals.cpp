@@ -1,7 +1,5 @@
 #include "agent/AgentTerminals.h"
 
-#include "agent/AgentSession.h"
-
 #include "process/ProcessLaunch.h"
 #include "process/ProcessOrchestrator.h"
 #include "io/WslPath.h"
@@ -64,8 +62,9 @@ struct AgentTerminals::Terminal
     QList<std::function<void(const QJsonObject &)>> waiters;
 };
 
-AgentTerminals::AgentTerminals(QObject *parent)
+AgentTerminals::AgentTerminals(const QString &keyPrefix, QObject *parent)
     : QObject(parent)
+    , m_keyPrefix(keyPrefix)
 {
 }
 
@@ -78,7 +77,7 @@ QString AgentTerminals::create(const QJsonObject &params, const QString &default
 {
     const QString id = QStringLiteral("t%1").arg(++m_next);
     auto *terminal = new Terminal;
-    terminal->key = AgentSession::terminalKeyPrefix() + id;
+    terminal->key = m_keyPrefix + id;
     const QString cwd = params.value(QLatin1String("cwd")).toString();
     terminal->directory = cwd.isEmpty() ? defaultDirectory : cwd;
     terminal->line = shellLine(params.value(QLatin1String("command")).toString(),
@@ -196,6 +195,13 @@ void AgentTerminals::kill(const QString &terminalId)
     terminal->killed = true;
     terminal->launch.stopTree(this);
     terminal->process->kill();
+}
+
+void AgentTerminals::killAll()
+{
+    const QStringList ids = m_terminals.keys();
+    for (const QString &id : ids)
+        kill(id);
 }
 
 void AgentTerminals::release(const QString &terminalId)

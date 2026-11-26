@@ -56,17 +56,24 @@ File > Open Folder (Ctrl+Shift+O), or View > Explorer (Ctrl+B). The tree is scop
 
 ### Agent
 
-View > Agent (Ctrl+Shift+A) opens a chat with an AI coding agent. The editor holds none of the AI: an agent is a program listed under `agents` in a `.crlf` file, and CRLF speaks the [Agent Client Protocol](https://agentclientprotocol.com) with it. See [docs/agent.md](docs/agent.md).
+View > Agent (Ctrl+Shift+A) opens the Agent panel, with a chat with an AI coding agent. The editor holds none of the AI: an agent is a program listed under `agents` in a `.crlf` file, and CRLF speaks the [Agent Client Protocol](https://agentclientprotocol.com) with it. See [docs/agent.md](docs/agent.md).
 
 - `scripts/agent/crlf_agent.py` ships beside the program and talks to OpenAI, Anthropic, xAI Grok, Ollama, LM Studio, or any OpenAI-compatible server. The key comes from a key file (`--api-key-file`) or the provider's environment variable. Claude Code behind its ACP adapter, and other ACP agents, work the same way
 - The panel shows whatever settings the agent offers. The shipped agent offers the provider's models, reasoning level, verbosity, Anthropic's thinking budget, the reply size, and a context budget. Each choice is remembered per agent
 - Thinking, in the panel's header, shows the model's thinking in full as it streams: Claude's extended thinking, and the reasoning summary of an OpenAI reasoning model
 - A usage line under the status shows how full the agent's context is, the tokens the session has used, and an estimated cost: `Context 42% (84k of 200k) · session 312k in (250k cached), 18k out · about $0.42`. The sizes and prices come from a list of models shipped with the agent, with your own `prices.json` in the application's `.crlf` folder read over it; no provider reports prices or a balance. A model the lists do not have shows its tokens without a percentage
 - The agent reads files through the editor, so it sees unsaved edits. Each write is shown as a card with the lines it changes; Open Diff shows it in the Diff tab, and nothing is saved until Accept
-- Commands the agent runs ask first, appear on the Processes page, and write to an Output log. A server or a watcher can be left running in the background and stopped later. The agent can also see the open files, the Problems list, git status, and the terminal's text
+- Several files can go with a message. Attach… picks them, a file dropped on the panel is attached, and Attach to Agent is on the explorer's menu. Each is a chip above the prompt that a click removes, and the transcript lists what a message was sent with
+- Commands the agent runs ask first, appear on the Processes page, and write to an Output log. A server or a watcher can be left running in the background and stopped later. The agent can also see the open files, the Problems list, and git status
+- The agent can work in the terminal you are using. It lists your terminals, reads one, and types a command into it; a card names the terminal and shows the exact text before anything is typed. You see the command run and can type in the same shell between two of its steps
+- Autopilot (the button beside a conversation's status, or the Pause key for the conversation in front) lets that agent run commands and type into your terminal without asking. Switching it off pauses the agent at its next terminal action, and switching it on again resumes it. It switches itself off after 25 commands or 15 minutes, is off for every new session, and cannot be turned on by a `.crlf` file. Stop Agent, beside it, also ends the turn, kills the agent's commands, and sends Ctrl+C to the terminal it typed into; Stop All (Shift+Pause) does that for every agent
 - The shipped agent finds code three ways: by a description of what it does (`codebase_search`), by regular expression (`grep_search`), and by file name (`file_search`). `--index grep|fts|vector` picks what the first one searches. `fts`, the default, is a full-text index in SQLite that needs no model. `vector` ranks by meaning with embeddings from a local model (`--embed-provider local` or `ollama`) or a remote one, which receives the project's code. The index lives in `.crlf/data` in the project
 - Rule files in `.crlf/rules` tell the agent how the project wants work done. An entry can also name the application's rules folder, shared by every workspace. The Context setting, or `--context-budget`, caps how large a conversation grows before old tool results are shortened
-- `permissions` on each agent sets `read`, `write`, and `terminal` to `allow`, `ask`, `review`, or `deny`. A path outside the agent's folder always asks. Deleting a file counts as a write and asks first
+- Several agents run at once, up to eight in a window, each in its own tab of the Agent panel with its own cards, settings, and autopilot. `+` opens another, and closing a tab ends its agent
+- An agent can be scoped to a folder: `"scope"` on its entry, Scoped to Folder on the `+` menu, or New Agent Scoped to This Folder on a folder in the explorer. The editor refuses it every file outside that folder, and every command it wants to run asks first, because a command you allow is not confined to the folder
+- An orchestrating agent can start other agents on parts of a task, wait for their answers, and end them. You are asked before each one starts, each appears as a tab of its own, and an agent started this way cannot start more. Tick Orchestrate in a conversation's settings to let that conversation do it; the shipped Orchestrator entry starts with it on
+- Graph on the Agent panel draws every agent of the window, with a line from an agent to each one it started and each one's state: starting, ready, working, waiting for you, or ended. Click an agent to bring its conversation to the front; Autopilot, Stop, and Terminate act on the selected one
+- `permissions` on each agent sets `read`, `write`, `terminal`, and `agents` to `allow`, `ask`, `review`, or `deny`. A path outside the agent's folder always asks. Deleting a file counts as a write and asks first
 
 ```json
 "agents": [
@@ -76,6 +83,18 @@ View > Agent (Ctrl+Shift+A) opens a chat with an AI coding agent. The editor hol
 ```
 
 The model names are examples to replace. [docs/agent-tools.md](docs/agent-tools.md) has a worked example of each tool, each index, each embedding choice, the rules folder, and the settings that keep a session cheap.
+
+### Terminal
+
+View > Terminal (Ctrl+`) opens a shell under the editor: PowerShell, or the distro's shell when the folder is inside WSL. It starts in the scoped folder.
+
+- Several shells. They are listed in the box above the terminal, and `+` opens another. Double-click a shell's name to rename it; Enter keeps the name, Escape cancels, and an empty name restores the shell's own label
+- A shell can sit in a tab beside the documents. View > New Terminal Tab (Ctrl+Shift+`) opens one there. Move to Tab, above the terminal, moves the shell on screen into a tab, and Move to Panel on the tab's menu moves it back. The shell keeps running and keeps its scrollback and name either way. The tab's menu also renames it, and closing the tab ends the shell. Terminal tabs are not restored at the next start
+- Copy with Ctrl+Shift+C, Ctrl+Insert, or Ctrl+C while text is selected. With nothing selected Ctrl+C interrupts, as in any shell, and a copy drops the selection so the next Ctrl+C interrupts again. Paste with Ctrl+V, Ctrl+Shift+V, or Shift+Insert. Edit > Copy and Paste act on the terminal that has the keyboard
+- Double-click selects a word, a path or a URL included. A third click selects the line, Shift+click extends the selection, and a drag past the top or bottom edge scrolls. Escape, or typing, clears the selection
+- A right-click offers Copy, Paste, Select All, and Clear Selection
+- Text dropped on the terminal is pasted. A dropped file is pasted as its path, in quotes when it needs them, and as a Linux path in a WSL shell
+- A multi-line paste reaches a shell that supports bracketed paste as one piece, so it is not run line by line
 
 ### WSL
 
@@ -99,12 +118,12 @@ View > Hex Editor (Ctrl+Shift+H) swaps the current tab between text and a hex vi
 
 Every `<name>.crlf` file in the explorer folder, or in the nearest parent folder that has one, up to the drive or distro root, is a settings file of the project. `workspace.crlf` is the usual name. The files are merged in name order and the first definition wins, so a `local.crlf` can override the shared file.
 
-- A folder with no such file uses the active application file in `%APPDATA%\CRLF\CRLF`. `application.crlf` ships with the shipped scripts and four agents set up, and `blank.crlf` sets nothing. View > Edit Defaults > Application Settings chooses which file in that folder is active and opens it. A workspace replaces it, or takes it in with `"inherit": true` or a list of keys
+- A folder with no such file uses the active application file in `%APPDATA%\CRLF\CRLF`. `application.crlf` ships with the shipped scripts and five agents set up, and `blank.crlf` sets nothing. View > Edit Defaults > Application Settings chooses which file in that folder is active and opens it. A workspace replaces it, or takes it in with `"inherit": true` or a list of keys
 - The folder named `.crlf` beside the settings files holds the agent's index (`data`), rule files (`rules`), key files (`keys`), and the project's own scripts. The application folder has one too, and `${appDir}` names it in a command
 - A file named exactly `.crlf`, from an earlier version, is renamed to `workspace.crlf` the first time its project loads
-- File > Copy Application Files to Workspace copies the active application file into the scoped folder as `application.crlf`, and the shipped and application scripts and the application's rules into its `.crlf` folder. A folder with no settings of its own also gets an empty `workspace.crlf`, which is read first and wins. Key files are never copied
+- File > Copy Application Files to Workspace copies the active application file into the scoped folder as `application.crlf`, and the shipped and application scripts, the application's rules, and its price list into its `.crlf` folder. A folder with no settings of its own also gets an empty `workspace.crlf`, which is read first and wins. Key files are never copied
 
-[docs/crlf.md](docs/crlf.md) is the list of keys and the merge rules. [docs/commands.md](docs/commands.md) describes the menus and the variables. A bare array is only commands; groups, hide, icons, indent, navigation, syntax, autocomplete, agents, and git have to live in an object. Each command is a JSON object:
+[docs/crlf.md](docs/crlf.md) is the list of keys and the merge rules. [docs/commands.md](docs/commands.md) describes the menus and the variables. A bare array is only commands; variables, groups, hide, icons, indent, navigation, syntax, autocomplete, agents, and git have to live in an object. Each command is a JSON object:
 
 ```json
 [
@@ -118,11 +137,11 @@ Every `<name>.crlf` file in the explorer folder, or in the nearest parent folder
 ]
 ```
 
+- `"variables"` in the same object names a value once, such as `"prices": "${appDir}/prices.json"`, for use as `${prices}` in any command line. A workspace file that defines the same name overrides it, without repeating the line. See [docs/crlf.md](docs/crlf.md#variables)
 - `name` and `command` are required. `command` is a string, or an object with `windows` and `wsl` for an entry used in both environments. `cwd` is optional and is resolved against the project root. `menu` is an optional path from the menu bar (`"Tools/Build"` or `["Tools", "Build"]`); without it the command sits on Run
 - `key` is an optional function key from F1 through F35, with no modifiers. The first command to claim a key keeps it
-- The command string may use `${file}`, `${fileName}`, `${fileBase}`, `${fileExt}`, `${fileDir}`, `${relativeFile}`, `${line}`, `${column}`, `${selection}`, `${buffer}`, `${terminal}`, `${language}`, `${project}`, `${folder}`, `${cwd}`, `${programDir}`, and `${appDir}`, filled from the focused document when the command starts. `${buffer}` and `${terminal}` are paths to temporary UTF-8 files: the editor's current text, and the current terminal's plain text. [docs/commands.md](docs/commands.md) lists each name
+- The command string may use `${file}`, `${fileName}`, `${fileBase}`, `${fileExt}`, `${fileDir}`, `${relativeFile}`, `${line}`, `${column}`, `${selection}`, `${buffer}`, `${terminal}`, `${language}`, `${project}`, `${folder}`, `${cwd}`, `${programDir}`, and `${appDir}`, filled from the focused document when the command starts. `${buffer}` and `${terminal}` are paths to temporary UTF-8 files: the editor's current text, and the plain text of the terminal last used. [docs/commands.md](docs/commands.md) lists each name
 - Output opens in a panel at the bottom of the window, one log per command. Clear wipes the log that is showing. Stop is shown only while that command's process is still running, and it kills the process tree. Closing the panel hides it and leaves the process running
-- Terminal sessions are listed in the box above the terminal. Double-click a session's name to rename it; Enter keeps the name, Escape cancels, and an empty name restores the shell's own label
 - Saving a `.crlf` file in use, or a script listed under a service's `watch` key, restarts autocomplete and runs the syntax checks again. See [docs/crlf.md](docs/crlf.md)
 - A workspace command, syntax check, autocomplete session, or agent does not start until the folder is trusted. Trust is remembered for that folder. A change to one of those command lines, or to a script it names, holds them again until they are trusted. File > Workspace Scripts reviews the list. See [docs/crlf.md](docs/crlf.md)
 - `"syntax"` in the same file runs an external script against the editor buffer and marks what it reports. The Problems page lists those marks by directory and file. [docs/commands.md](docs/commands.md) describes the key. `scripts/syntax.sh` is the Linux script that drives `clang`, `clang++`, C# when `csc` or the .NET SDK is installed, and JavaScript when `node` is installed
@@ -178,14 +197,14 @@ module owns, which module may include which, and the practices new code follows.
 | Directory | Contents |
 | --- | --- |
 | `app/` | `main.cpp` and `MainWindow`, which builds every module and connects them |
-| `workspace/` | The tab strip and open documents (`TabWorkspace`), the Diff and Processes pages, the find bar, and the Output, Problems, and Terminal panel |
+| `workspace/` | The tab strip and open documents (`TabWorkspace`), the Diff, Processes, terminal, and agent graph pages, the find bar, and the Output, Problems, and Terminal panel |
 | `editor/`, `hex/` | The text editor with folding, completion popup, and definition navigation; the hex view |
 | `syntax/` | JSON-driven language definitions, themes, the highlighter, and the symbol scanner |
 | `explorer/` | The folder tree, the watch on the scoped folder, and file-icon themes |
 | `services/` | Autocomplete, syntax checks, and menu commands: each a controller and the process it runs |
 | `git/` | Source control: parsers, the git client, the panel |
-| `agent/` | The Agent Client Protocol, the access policy, and the Agent panel |
-| `terminal/` | The interactive shell |
+| `agent/` | The Agent Client Protocol, the access policy, the window's agents, the Agent panel, and the agent graph |
+| `terminal/` | The interactive shells, in the panel under the editor or in a tab |
 | `project/` | The `.crlf` files: finding, merging, reading, saving, and workspace trust |
 | `process/` | The orchestrator thread, how a child process starts, and command variables |
 | `io/` | Documents on disk, the session file, file operations, the line diff, and paths |

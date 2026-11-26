@@ -77,6 +77,10 @@ struct AgentConfigOption
     // A choice's `value` for a select, a bool for a boolean.
     QVariant currentValue;
     QList<AgentConfigChoice> choices;
+    // The choice is kept for the agent's later sessions. False when the
+    // agent marks the option `_meta.crlf.remember: false`: the choice then
+    // belongs to the one conversation it was made in.
+    bool remembered = true;
 };
 
 Q_DECLARE_METATYPE(AgentConfigOption)

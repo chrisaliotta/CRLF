@@ -278,6 +278,77 @@ private slots:
         QCOMPARE(project.groups.at(0).path, QStringLiteral("docs"));
     }
 
+    // An agent entry can be held to a folder and can be let, or not let,
+    // start other agents. The scope is resolved against the agent's own
+    // folder, and "agents" asks unless the file says otherwise. An entry
+    // whose scope points out of its folder is left out: read without the
+    // scope it would run with no limit, which is the opposite of what the
+    // file asked for.
+    void agentScopeAndTheAgentsPermissionAreRead()
+    {
+        writeFile(QDir(m_work).filePath(QLatin1String(kWorkspaceFile)),
+                  R"({"agents": [
+                        {"name": "UI", "command": "agent", "scope": "src/ui", "permissions": {"agents": "deny"}},
+                        {"name": "Lead", "command": "agent", "permissions": {"agents": "allow"}},
+                        {"name": "Plain", "command": "agent"},
+                        {"name": "Escaped", "command": "agent", "scope": "../elsewhere"}]})");
+
+        const Project project = projectFor(m_work, appFile());
+        QCOMPARE(project.agents.size(), 3);
+        QCOMPARE(project.agents.at(0).scope, QDir(m_work).filePath(QStringLiteral("src/ui")));
+        QCOMPARE(project.agents.at(0).permissions.agents, AgentAccess::Deny);
+        QCOMPARE(project.agents.at(1).scope, QString());
+        QCOMPARE(project.agents.at(1).permissions.agents, AgentAccess::Allow);
+        QCOMPARE(project.agents.at(2).name, QStringLiteral("Plain"));
+        QCOMPARE(project.agents.at(2).permissions.agents, AgentAccess::Ask);
+    }
+
+    // A file can name a value once under `variables` and use it in its
+    // command lines, and a workspace changes that one value without
+    // repeating the line: the first file to define a name wins, as for
+    // every other key. The line is filled in as the files are read, with
+    // the application's own names left for the launch, so the review and
+    // the trust pin see the line that will run. A name the application
+    // already has cannot be redefined, and a name nobody defines is left
+    // for the shell.
+    void aWorkspaceOverridesOneVariableOfTheApplicationFile()
+    {
+        writeFile(QDir(m_application).filePath(QLatin1String(kApplicationFile)),
+                  R"({"variables": {"prices": "${appDir}/prices.json", "model": "gpt-5", "appDir": "/elsewhere"},
+                      "agents": [{"name": "GPT", "command": "agent --model ${model} --prices ${prices} ${HOME}"}],
+                      "commands": [{"name": "Show", "command": "type ${prices} ${appDir}"}],
+                      "syntax": {"enabled": true, "command": "check --model ${model}"}})");
+        Project project = projectFor(m_work, appFile());
+        QCOMPARE(project.agents.at(0).process.command,
+                 QStringLiteral("agent --model gpt-5 --prices ${appDir}/prices.json ${HOME}"));
+        QCOMPARE(project.commands.at(0).command, QStringLiteral("type ${appDir}/prices.json ${appDir}"));
+
+        writeFile(QDir(m_work).filePath(QLatin1String(kWorkspaceFile)),
+                  R"({"inherit": true, "variables": {"prices": ".crlf/prices.json"}})");
+        project = projectFor(m_work, appFile());
+        QCOMPARE(project.agents.at(0).process.command,
+                 QStringLiteral("agent --model gpt-5 --prices .crlf/prices.json ${HOME}"));
+        QCOMPARE(project.syntax.command, QStringLiteral("check --model gpt-5"));
+
+        // The agent's line is now partly the workspace's, so it is held
+        // until the folder is trusted, like an entry the workspace wrote.
+        // Otherwise a cloned project could put any text into a command the
+        // application file is trusted to run. The check, which uses only
+        // the application's own variable, is still the application's.
+        QVERIFY(project.agents.at(0).workspaceOrigin);
+        QVERIFY(project.commands.at(0).workspaceOrigin);
+        QVERIFY(!project.syntax.workspaceOrigin);
+
+        // A workspace that takes only the agents still gets them whole: the
+        // application's variables come with whatever is inherited.
+        writeFile(QDir(m_work).filePath(QLatin1String(kWorkspaceFile)), R"({"inherit": ["agents"]})");
+        project = projectFor(m_work, appFile());
+        QCOMPARE(project.commands.size(), 0);
+        QCOMPARE(project.agents.at(0).process.command,
+                 QStringLiteral("agent --model gpt-5 --prices ${appDir}/prices.json ${HOME}"));
+        QVERIFY(!project.agents.at(0).workspaceOrigin);
+    }
+
     // With no workspace file, application.crlf is the whole project. There
     // is no project root then, and a relative path has to mean something:
     // the folder that was opened, or the application folder when the search
@@ -616,7 +687,7 @@ private slots:
     }
 
     // The application.crlf that ships is what a new install runs with, so
-    // it has to parse and set up what it promises: the four agents on both
+    // it has to parse and set up what it promises: the five agents on both
     // Windows and WSL, each reading its key and both rules folders, and the
     // syntax and autocomplete scripts, which are bash and so start only in a
     // WSL folder.
@@ -635,7 +706,8 @@ private slots:
             QVERIFY(agent.process.command.contains(QStringLiteral("--rules .crlf/rules --rules \"${appDir}/rules\"")));
         }
         QCOMPARE(agents, QStringList({QStringLiteral("Claude"), QStringLiteral("GPT"), QStringLiteral("Grok"),
-                                      QStringLiteral("Local")}));
+                                      QStringLiteral("Local"), QStringLiteral("Orchestrator")}));
+        QVERIFY(project.agents.at(4).process.command.contains(QStringLiteral("--orchestrator")));
         QVERIFY(project.agents.at(1).process.command.contains(
             QStringLiteral("--api-key-file \"${appDir}/keys/openai\"")));
         QVERIFY(project.syntax.enabled);
@@ -746,6 +818,33 @@ private slots:
         QCOMPARE(readFile(work.filePath(QStringLiteral(".crlf/scripts/syntax.sh"))), QByteArray("application syntax"));
         QCOMPARE(readFile(work.filePath(QStringLiteral(".crlf/scripts/own.sh"))), QByteArray("only here"));
         QCOMPARE(readFile(work.filePath(QLatin1String(kWorkspaceFile))), QByteArray(R"({"hide": ["build"]})"));
+    }
+
+    // The agents read their prices from a file the settings name. A copy
+    // meant to make the folder self-contained has to bring that file along
+    // and point at the copy, or the workspace still depends on the
+    // application folder for it. Without a price list in the application
+    // folder there is nothing to bring, and the line is left as it was.
+    void copyBringsThePriceListAlong()
+    {
+        makeApplication();
+        const QDir work(m_work);
+        QJsonObject settings = readObject(appFile());
+        settings.insert(QLatin1String("variables"),
+                        QJsonObject{{QStringLiteral("prices"), QStringLiteral("${appDir}/prices.json")}});
+        writeFile(appFile(), QJsonDocument(settings).toJson());
+
+        seedWorkspace(appFile(), shipped(), m_work, false);
+        QVERIFY(readFile(work.filePath(QLatin1String(kApplicationFile))).contains("${appDir}/prices.json"));
+        QVERIFY(!QFileInfo::exists(work.filePath(QStringLiteral(".crlf/prices.json"))));
+
+        writeFile(QDir(m_application).filePath(QStringLiteral(".crlf/prices.json")), "my prices");
+        const SeedCounts counts = seedWorkspace(appFile(), shipped(), m_work, true);
+        QCOMPARE(counts.failed, 0);
+        QCOMPARE(readFile(work.filePath(QStringLiteral(".crlf/prices.json"))), QByteArray("my prices"));
+        const QByteArray copy = readFile(work.filePath(QLatin1String(kApplicationFile)));
+        QVERIFY(copy.contains("\".crlf/prices.json\""));
+        QVERIFY(!copy.contains("${appDir}/prices.json"));
     }
 
     // A command pins the scripts it names and the scripts in that directory,

@@ -4,7 +4,7 @@
 #include "process/ProcessOrchestrator.h"
 #include "process/ProcessRouter.h"
 #include "services/CommandRunner.h"
-#include "terminal/TerminalPanel.h"
+#include "terminal/TerminalSessions.h"
 #include "workspace/OutputPanel.h"
 #include "workspace/TabWorkspace.h"
 
@@ -117,7 +117,7 @@ void markRunning(QMenu *menu, const QSet<QString> &running)
 } // namespace
 
 CommandController::CommandController(CommandRunner *runner, ProcessOrchestrator *orchestrator, TabWorkspace *tabs,
-                                     OutputPanel *output, TerminalPanel *terminal, QMenuBar *menuBar,
+                                     OutputPanel *output, TerminalSessions *terminals, QMenuBar *menuBar,
                                      QMenu *runMenu, ProcessRouter *router, Variables variables, Allowed allowed,
                                      QObject *parent)
     : QObject(parent)
@@ -125,7 +125,7 @@ CommandController::CommandController(CommandRunner *runner, ProcessOrchestrator 
     , m_orchestrator(orchestrator)
     , m_tabs(tabs)
     , m_output(output)
-    , m_terminal(terminal)
+    , m_terminals(terminals)
     , m_menuBar(menuBar)
     , m_runMenu(runMenu)
     , m_variables(std::move(variables))
@@ -226,8 +226,8 @@ CommandVariables CommandController::launchContext(const QString &command) const
     CodeEditor *editor = m_tabs->currentEditor();
     if (command.contains(QStringLiteral("${buffer}")) && editor != nullptr)
         vars.buffer = writePayload(QStringLiteral("buffer"), editor->bufferText());
-    if (command.contains(QStringLiteral("${terminal}")) && m_terminal->sessionCount() > 0)
-        vars.terminal = writePayload(QStringLiteral("terminal"), m_terminal->transcript());
+    if (command.contains(QStringLiteral("${terminal}")) && !m_terminals->isEmpty())
+        vars.terminal = writePayload(QStringLiteral("terminal"), m_terminals->transcript(m_terminals->currentId()));
     return vars;
 }
 

@@ -315,7 +315,13 @@ The model chooses the tools. You ask in plain words, and each call appears in th
 | [`stop_command`](#read_command_output-and-stop_command) | Stops a background command | The last 8,000 characters |
 | [`fetch_rules`](#fetch_rules) | Lists the project's rules, or reads one. Offered when a rules folder exists | 8,000 characters |
 | [`diff_history`](#diff_history) | Lists what the session wrote and what git sees | 4,000 characters |
-| `editor_state`, `problems`, `git_status`, `read_terminal` | Return what the editor shows. CRLF only. See [agent.md](agent.md#what-the-editor-answers) | 4,000 to 8,000 characters |
+| `editor_state`, `problems`, `git_status` | Return what the editor shows. CRLF only. See [agent.md](agent.md#what-the-editor-answers) | 4,000 to 6,000 characters |
+| [`spawn_agent`](#spawn_agent-and-wait_agent) | Starts another agent on a task. While Orchestrate is on, CRLF only | One line |
+| [`wait_agent`](#spawn_agent-and-wait_agent) | Waits for an agent's turn to end and returns its answer | The last 12,000 characters |
+| `send_agent`, `list_agents`, `stop_agent` | Message an agent that was started, list them, and end one | One line; 3,000 characters for the list |
+| [`list_terminals`](#list_terminals-read_terminal-and-send_terminal) | Lists the terminals the user has open. CRLF only | 2,000 characters |
+| [`read_terminal`](#list_terminals-read_terminal-and-send_terminal) | Reads the end of one of the user's terminals. CRLF only | The last 8,000 characters |
+| [`send_terminal`](#list_terminals-read_terminal-and-send_terminal) | Types into one of the user's terminals and returns what it printed. CRLF only | The last 8,000 characters |
 
 A result over its limit is cut, and the cut is marked `[cut: 1234 more characters]` so the model knows to narrow the request. The transcript shows the first 2,000 characters of each result.
 
@@ -845,6 +851,127 @@ Serving HTTP on :: port 8731 (http://[::]:8731/) ...
 ```
 Error: No background command has the id t1.
 ```
+
+### list_terminals, read_terminal, and send_terminal
+
+These work in the terminals the user has open, in the Terminal panel or in a tab, not in a process of the agent's own. The user watches what is typed and can type between two calls. In the examples the terminals and their text are the stand-in's, with the prompt written as PowerShell's.
+
+Request: "Which terminals do I have open?"
+
+```json
+{ "name": "list_terminals", "arguments": {} }
+```
+
+Result:
+
+```
+[
+ {
+  "id": "1",
+  "name": "build shell",
+  "current": false
+ },
+ {
+  "id": "2",
+  "name": "PowerShell",
+  "current": true
+ }
+]
+```
+
+`current` is the terminal the user last typed or clicked in. `read_terminal` and `send_terminal` use it when they name no `terminal`.
+
+Request: "Check what changed, in my terminal."
+
+```json
+{ "name": "send_terminal", "arguments": { "text": "git status --short" } }
+```
+
+Result:
+
+```
+PS C:\work\inventory> git status --short
+ M src/stock.py
+?? notes.txt
+PS C:\work\inventory>
+```
+
+With the default `"terminal": "ask"`, a card names the terminal and shows the text first. The result starts at the prompt the text was typed at and is what the terminal showed once it had been still for a second.
+
+| Argument | Meaning |
+| --- | --- |
+| `text` | Required. What to type: usually one command line |
+| `enter` | Press Enter after the text. The default is `true`. `false` leaves the text at the prompt for the user to run or change |
+| `terminal` | An id from `list_terminals`. The default is the current terminal |
+| `wait_seconds` | The longest to wait for the terminal to go quiet. The default is 30 |
+
+A command that is still printing when the wait runs out returns what there is, under the line `The terminal had not gone quiet after 30 seconds. read_terminal shows what follows.` A command that prints nothing for more than a second and then goes on, such as a build between two steps, is returned at the pause; the model reads the rest with `read_terminal`:
+
+```json
+{ "name": "read_terminal", "arguments": { "terminal": "2" } }
+```
+
+```
+PS C:\work\inventory> git status --short
+ M src/stock.py
+?? notes.txt
+PS C:\work\inventory>
+```
+
+An id the window does not have returns `Error: There is no terminal 99.`, and a call with no terminal open returns `Error: No terminal is open.`
+
+### spawn_agent and wait_agent
+
+Offered only while the conversation's Orchestrate setting is on: tick it in the Agent panel, or start the entry with `--orchestrator` to have it on from the first message. An agent started this way is another conversation in the Agent panel, running one of the project's `agents` entries; see [Orchestration](agent.md#orchestration). The calls below are the ones the tests make, with the editor's answers played by a stand-in.
+
+Request: "Check that the tests still pass while you look at the parser."
+
+```json
+{
+  "name": "spawn_agent",
+  "arguments": { "agent": "Local", "task": "Run the tests.", "name": "tests", "scope": "tests" }
+}
+```
+
+Result:
+
+```
+Started the agent with the id 7. wait_agent returns its answer.
+```
+
+With the default `"agents": "ask"`, a card names the entry and shows the task and the scope first. The agent is started with that task as its first message and knows nothing else, so the task has to say what to do, where, and what to report.
+
+| Argument | Meaning |
+| --- | --- |
+| `agent` | Required. The name of an `agents` entry. A name that is not one is answered with the names that are |
+| `task` | Required. The agent's first message |
+| `name` | A label for its tab and its node in the graph |
+| `scope` | A folder, relative to the project, to hold the agent to. An orchestrator that is itself scoped can only give a folder inside its own scope |
+
+```json
+{ "name": "wait_agent", "arguments": { "id": "7" } }
+```
+
+Result:
+
+```
+The agent's turn ended: end_turn.
+
+All 12 tests pass.
+```
+
+`wait_agent` returns when the agent's turn is over. An agent that is waiting at a card for the user is still in its turn. After `timeout_seconds`, 600 by default, it returns `The agent is still working after 600 seconds. Wait again, or end it with stop_agent.` `send_agent` sends another message, `list_agents` returns the agents this session started with their states, and `stop_agent` ends one.
+
+The editor refuses what the rules do not allow, and the model is given the reason:
+
+```
+Error: An agent that was started by another agent cannot start agents.
+Error: This window already has 8 agents, which is the most it holds.
+Error: You are scoped to C:\work\inventory\src, so an agent you start has to be scoped inside it.
+Error: You have not started an agent with the id 3.
+```
+
+Each agent is a separate conversation with its own context and its own cost.
 
 ### fetch_rules
 

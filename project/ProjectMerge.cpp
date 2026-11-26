@@ -62,6 +62,18 @@ QJsonObject joinSection(const QJsonObject &first, const QJsonObject &later, cons
     return joined;
 }
 
+// `variables`: each name comes from the first file that defines it, so a
+// workspace file changes one value and keeps the rest.
+QJsonObject joinFields(const QJsonObject &first, const QJsonObject &later)
+{
+    QJsonObject joined = first;
+    for (auto field = later.constBegin(); field != later.constEnd(); ++field) {
+        if (!joined.contains(field.key()))
+            joined.insert(field.key(), field.value());
+    }
+    return joined;
+}
+
 void mergeInto(QJsonObject &merged, const QJsonObject &file)
 {
     for (auto setting = file.constBegin(); setting != file.constEnd(); ++setting) {
@@ -75,6 +87,8 @@ void mergeInto(QJsonObject &merged, const QJsonObject &file)
             merged.insert(key, joinUnique(merged.value(key).toArray(), value.toArray()));
         else if (key == QLatin1String("icons"))
             merged.insert(key, joinSection(merged.value(key).toObject(), value.toObject(), QStringLiteral("rules")));
+        else if (key == QLatin1String("variables"))
+            merged.insert(key, joinFields(merged.value(key).toObject(), value.toObject()));
         else if (key == QLatin1String("indent"))
             merged.insert(key, joinSection(merged.value(key).toObject(), value.toObject(), QStringLiteral("types")));
         else if (!merged.contains(key))
@@ -111,6 +125,12 @@ QJsonObject inheritedSettings(const QList<QJsonObject> &workspace, const QJsonOb
         if (application.contains(name))
             inherited.insert(name, application.value(name));
     }
+    // The application's entries are written with the application's
+    // variables, so whatever is taken brings them along. Taken without
+    // them, an inherited command would keep a ${name} nothing fills in.
+    const QLatin1String variables("variables");
+    if (!inherited.isEmpty() && application.contains(variables))
+        inherited.insert(variables, application.value(variables));
     return inherited;
 }
 

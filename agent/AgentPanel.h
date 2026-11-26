@@ -38,6 +38,11 @@ public:
 
     void setAgents(const QStringList &names, const QString &current);
     QString currentAgent() const;
+    // Takes the choice of another entry away, for a conversation that was
+    // opened for one entry: with a scope, or by an orchestrating agent.
+    void setEntryLocked(bool locked);
+    // The folder the agent is held to, shown under the status. Empty hides it.
+    void setScope(const QString &folder);
     // One control per setting the agent offers, in its order: a list for a
     // select, a check box for a boolean. An empty list hides the row.
     void setConfigOptions(const QList<AgentConfigOption> &options);
@@ -51,14 +56,29 @@ public:
     // While busy, Send is Stop.
     void setBusy(bool busy);
     void clearTranscript();
-    void addUserMessage(const QString &text);
+    // `files` are what the message was sent with, shown under it as links.
+    void addUserMessage(const QString &text, const QStringList &files);
+    // Adds files to the next message, as chips above the prompt. A file
+    // already there is not added twice. The chips go when the message is sent.
+    void addAttachments(const QStringList &paths);
     void addNote(const QString &text);
     void applyUpdate(const AgentUpdate &update);
     // A card that stays until one of its choices closes it. `dismissed` runs
-    // instead when dismissAll() clears it first.
-    void ask(const QString &title, const QString &detail, const QList<AgentChoice> &choices,
-             std::function<void()> dismissed);
+    // instead when dismissAll() clears it first. Returns the card's id.
+    int ask(const QString &title, const QString &detail, const QList<AgentChoice> &choices,
+            std::function<void()> dismissed);
+    // Presses a card's button for the user: what a click on it does.
+    void choose(int card, int choice);
     void dismissAll();
+    // The title of the oldest card still waiting for an answer, or empty
+    // when none is: what the agent is waiting for the user to decide.
+    QString waitingTitle() const;
+    // Whether the Autopilot button can be pressed: an agent is running,
+    // the project lets it use the terminal, and it has no scope.
+    void setAutopilotAvailable(bool available);
+    // Shows autopilot as on: the button is checked, and a bar under the
+    // status says so.
+    void setAutopilot(bool on);
     void focusInput();
     QSize sizeHint() const override { return {380, 600}; }
 
@@ -67,9 +87,20 @@ signals:
     void restartRequested();
     void configOptionChosen(const QString &id, const QVariant &value);
     void showThinkingToggled(bool show);
-    void promptSubmitted(const QString &text, bool attachCurrentFile);
+    // `files` are the attached ones, in the order they were added.
+    void promptSubmitted(const QString &text, const QStringList &files, bool attachCurrentFile);
+    // The Attach button: the user wants to pick files.
+    void attachRequested();
+    // Paths dropped on the panel, from the explorer or from Windows. They
+    // are not checked here; a folder can be among them.
+    void filesDropped(const QStringList &paths);
     void cancelRequested();
-    void closeRequested();
+    // The Autopilot button was pressed. `on` is what the user asked for.
+    void autopilotRequested(bool on);
+    // The Stop Agent button.
+    void stopEverythingRequested();
+    // A card was opened, answered, or dismissed.
+    void cardsChanged();
     void locationActivated(const QString &path, int line);
 
 protected:
@@ -86,14 +117,21 @@ private:
         QString status;
         QList<AgentToolLocation> locations;
         QList<AgentPlanEntry> plan;
+        // On a user message, the files it was sent with.
+        QStringList files;
     };
     struct Card
     {
+        int id = 0;
+        QString title;
         QWidget *widget = nullptr;
+        QList<AgentChoice> choices;
         std::function<void()> dismissed;
     };
 
     void submit();
+    // Draws one chip for each attached file. A click on a chip removes it.
+    void showAttachments();
     // Appends a chunk to the last entry when it is the same kind of text.
     void appendText(Entry::Kind kind, const QString &text);
     void applyTool(const AgentUpdate &update);
@@ -104,6 +142,9 @@ private:
 
     QComboBox *m_agents = nullptr;
     QToolButton *m_thinking = nullptr;
+    QToolButton *m_autopilot = nullptr;
+    QWidget *m_autopilotBar = nullptr;
+    QLabel *m_scope = nullptr;
     QWidget *m_options = nullptr;
     QGridLayout *m_optionLayout = nullptr;
     QLabel *m_status = nullptr;
@@ -112,10 +153,14 @@ private:
     QWidget *m_cards = nullptr;
     QVBoxLayout *m_cardLayout = nullptr;
     QPlainTextEdit *m_input = nullptr;
+    QWidget *m_chips = nullptr;
+    // The files the next message is sent with.
+    QStringList m_attached;
     QCheckBox *m_attach = nullptr;
     QPushButton *m_send = nullptr;
     QTimer *m_render = nullptr;
     QList<Entry> m_entries;
     QList<Card> m_open;
+    int m_cardsAsked = 0;
     bool m_busy = false;
 };

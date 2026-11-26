@@ -1,12 +1,11 @@
 # To Do List
 
 ## AI Integration and Features
-1. Multiple agent chats
-2. Fix new chat context issue when tabs change
-3. Create agent pooling controls
-4. Allow for chat logic tracing in debug logs
-5. Have each AI agent create a new local branch whenever work is being done
-6. Enhance AI dialog windows
+1. Fix new chat context issue when tabs change
+2. Create agent pooling controls
+3. Allow for chat logic tracing in debug logs
+4. Have each AI agent create a new local branch whenever work is being done
+5. Enhance AI dialog windows
 
 ## UI
 1. Correct explorer background color
@@ -23,7 +22,6 @@
     - Folders with open files
     - Open files
     - Recently changed files
-11. Allow terminal windows to be rendered in full tabs
 
 ## Autocomplete
 1. Allow for type and enum autocompletion.
@@ -34,6 +32,4 @@
 2. Show pinned scripts metadata and hashes in debug log / trace
 
 ## Terminal
-1. Allow for copy and paste actions
-2. Integrate AI chat window into the terminal for "smart" work
-3. Add circuit breakers to allow for human-in-the-loop supervision when commands are being executed
+1. Integrate AI chat window into the terminal for "smart" work

@@ -8,6 +8,7 @@
 #include "process/ProcessOrchestrator.h"
 #include "process/UiPost.h"
 #include "syntax/LanguageRegistry.h"
+#include "terminal/TerminalView.h"
 #include "workspace/DocumentTabBar.h"
 #include "workspace/ProcessesPanel.h"
 
@@ -19,7 +20,9 @@
 #include <QTextCursor>
 #include <QTimer>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPointer>
@@ -108,7 +111,8 @@ TabWorkspace::TabWorkspace(const LanguageRegistry *registry, const Theme *theme,
     connect(bar, &QTabBar::tabMoved, this, [this](int, int) {
         if (m_adjustingTabs)
             return;
-        QList<QWidget *> tools;
+        QList<QWidget *> tools(m_terminals.cbegin(), m_terminals.cend());
+        tools.append(QList<QWidget *>(m_tools.cbegin(), m_tools.cend()));
         for (QWidget *page : {static_cast<QWidget *>(m_processes), static_cast<QWidget *>(m_diff)}) {
             if (page != nullptr)
                 tools.append(page);
@@ -171,6 +175,8 @@ QString TabWorkspace::titleFor(QWidget *page) const
         return QStringLiteral("Processes");
     if (page == m_diff)
         return m_diff->content().title;
+    if (m_terminals.contains(page) || m_tools.contains(page))
+        return tabText(indexOf(page));
     const auto it = m_pages.constFind(page);
     return it == m_pages.cend() ? QString() : it->title;
 }
@@ -284,6 +290,33 @@ void TabWorkspace::showDiff(const DiffContent &content, const QList<LineChange> 
         setCurrentWidget(m_diff);
     }
     setTabToolTip(indexOf(m_diff), content.path);
+    emit statusChanged();
+}
+
+void TabWorkspace::addTerminalPage(TerminalView *view, const QString &title)
+{
+    m_terminals.insert(view);
+    insertToolPage(view, title);
+    view->setFocus();
+    emit statusChanged();
+}
+
+void TabWorkspace::showToolPage(QWidget *page, const QString &title)
+{
+    if (m_tools.contains(page)) {
+        setCurrentWidget(page);
+        return;
+    }
+    m_tools.insert(page);
+    insertToolPage(page, title);
+    emit statusChanged();
+}
+
+void TabWorkspace::setTerminalTitle(TerminalView *view, const QString &title)
+{
+    if (!m_terminals.contains(view))
+        return;
+    setTabText(indexOf(view), title);
     emit statusChanged();
 }
 
@@ -909,6 +942,10 @@ void TabWorkspace::removePage(QWidget *page, bool keepOne)
         emit processesCurrent(false);
     } else if (page == m_diff) {
         m_diff = nullptr;
+    } else if (m_terminals.remove(page)) {
+        emit terminalClosed(static_cast<TerminalView *>(page));
+    } else if (m_tools.remove(page)) {
+        // Nothing else knows the page.
     } else {
         const QString closed = m_pages[page].file.path();
         if (auto *editor = qobject_cast<CodeEditor *>(page)) {
@@ -1205,6 +1242,23 @@ void TabWorkspace::showTabMenu(const QPoint &pos)
         return;
     if (isToolPage(widget(index))) {
         QMenu menu(this);
+        if (m_terminals.contains(widget(index))) {
+            auto *view = static_cast<TerminalView *>(widget(index));
+            menu.addAction(QStringLiteral("Move to Panel"), this, [this, view] {
+                m_terminals.remove(view);
+                removeTab(indexOf(view));
+                emit terminalDockRequested(view);
+            });
+            menu.addAction(QStringLiteral("Rename…"), this, [this, view] {
+                bool accepted = false;
+                const QString name = QInputDialog::getText(this, QStringLiteral("Rename Terminal"),
+                                                           QStringLiteral("Name:"), QLineEdit::Normal,
+                                                           tabText(indexOf(view)), &accepted);
+                if (accepted)
+                    emit terminalRenamed(view, name.trimmed());
+            });
+            menu.addSeparator();
+        }
         menu.addAction(QStringLiteral("Close"), this, [this, index] { closeTabKeepingOne(index); });
         menu.exec(tabBar()->mapToGlobal(pos));
         return;

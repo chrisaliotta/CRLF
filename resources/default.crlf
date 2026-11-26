@@ -1,4 +1,7 @@
 {
+  "variables": {
+    "prices": "${appDir}/prices.json"
+  },
   "commands": [],
   "syntax": {
     "enabled": true,
@@ -16,29 +19,36 @@
     {
       "name": "Claude",
       "command": {
-        "windows": "python \"${programDir}/scripts/agent/crlf_agent.py\" --provider anthropic --model claude-sonnet-4-5 --api-key-file \"${appDir}/keys/anthropic\" --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${appDir}/prices.json\"",
-        "wsl": "python3 \"${programDir}/scripts/agent/crlf_agent.py\" --provider anthropic --model claude-sonnet-4-5 --api-key-file \"${appDir}/keys/anthropic\" --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${appDir}/prices.json\""
+        "windows": "python \"${programDir}/scripts/agent/crlf_agent.py\" --provider anthropic --model claude-sonnet-4-5 --api-key-file \"${appDir}/keys/anthropic\" --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${prices}\"",
+        "wsl": "python3 \"${programDir}/scripts/agent/crlf_agent.py\" --provider anthropic --model claude-sonnet-4-5 --api-key-file \"${appDir}/keys/anthropic\" --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${prices}\""
       }
     },
     {
       "name": "GPT",
       "command": {
-        "windows": "python \"${programDir}/scripts/agent/crlf_agent.py\" --provider openai --model gpt-5 --reasoning-effort low --api-key-file \"${appDir}/keys/openai\" --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${appDir}/prices.json\"",
-        "wsl": "python3 \"${programDir}/scripts/agent/crlf_agent.py\" --provider openai --model gpt-5 --reasoning-effort low --api-key-file \"${appDir}/keys/openai\" --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${appDir}/prices.json\""
+        "windows": "python \"${programDir}/scripts/agent/crlf_agent.py\" --provider openai --model gpt-5 --reasoning-effort low --api-key-file \"${appDir}/keys/openai\" --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${prices}\"",
+        "wsl": "python3 \"${programDir}/scripts/agent/crlf_agent.py\" --provider openai --model gpt-5 --reasoning-effort low --api-key-file \"${appDir}/keys/openai\" --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${prices}\""
       }
     },
     {
       "name": "Grok",
       "command": {
-        "windows": "python \"${programDir}/scripts/agent/crlf_agent.py\" --provider xai --model grok-4.7 --api-key-file \"${appDir}/keys/xai\" --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${appDir}/prices.json\"",
-        "wsl": "python3 \"${programDir}/scripts/agent/crlf_agent.py\" --provider xai --model grok-4.7 --api-key-file \"${appDir}/keys/xai\" --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${appDir}/prices.json\""
+        "windows": "python \"${programDir}/scripts/agent/crlf_agent.py\" --provider xai --model grok-4.7 --api-key-file \"${appDir}/keys/xai\" --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${prices}\"",
+        "wsl": "python3 \"${programDir}/scripts/agent/crlf_agent.py\" --provider xai --model grok-4.7 --api-key-file \"${appDir}/keys/xai\" --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${prices}\""
       }
     },
     {
       "name": "Local",
       "command": {
-        "windows": "python \"${programDir}/scripts/agent/crlf_agent.py\" --provider ollama --model qwen3-coder --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${appDir}/prices.json\"",
-        "wsl": "python3 \"${programDir}/scripts/agent/crlf_agent.py\" --provider ollama --model qwen3-coder --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${appDir}/prices.json\""
+        "windows": "python \"${programDir}/scripts/agent/crlf_agent.py\" --provider ollama --model qwen3-coder --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${prices}\"",
+        "wsl": "python3 \"${programDir}/scripts/agent/crlf_agent.py\" --provider ollama --model qwen3-coder --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${prices}\""
+      }
+    },
+    {
+      "name": "Orchestrator",
+      "command": {
+        "windows": "python \"${programDir}/scripts/agent/crlf_agent.py\" --provider anthropic --model claude-sonnet-4-5 --orchestrator --api-key-file \"${appDir}/keys/anthropic\" --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${prices}\"",
+        "wsl": "python3 \"${programDir}/scripts/agent/crlf_agent.py\" --provider anthropic --model claude-sonnet-4-5 --orchestrator --api-key-file \"${appDir}/keys/anthropic\" --rules .crlf/rules --rules \"${appDir}/rules\" --prices \"${prices}\""
       }
     }
   ]

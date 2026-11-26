@@ -1,16 +1,13 @@
 #pragma once
 
-#include <QColor>
-#include <QList>
 #include <QWidget>
-
-#include <functional>
 
 class OutputPanel;
 class ProblemsPanel;
 class QStackedWidget;
 class QToolButton;
 class TerminalPanel;
+class TerminalSessions;
 
 // Output log and interactive shells share the strip under the editor.
 class BottomPanel : public QWidget
@@ -18,21 +15,18 @@ class BottomPanel : public QWidget
     Q_OBJECT
 
 public:
-    explicit BottomPanel(QWidget *parent = nullptr);
+    // `sessions` are the window's shells, which the Terminal page docks.
+    explicit BottomPanel(TerminalSessions *sessions, QWidget *parent = nullptr);
 
     OutputPanel *output() const { return m_output; }
     ProblemsPanel *problems() const { return m_problems; }
     TerminalPanel *terminal() const { return m_terminal; }
 
-    void setDirectoryProvider(std::function<QString()> provider);
-    void setColors(const QColor &foreground, const QColor &background, const QColor &selection,
-                   const QList<QColor> &palette);
     QSize sizeHint() const override;
 
     void showTerminal();
     // Hides the strip when the terminal page is the one showing.
     void hideTerminal();
-    void closeSessions();
     // Opens the Problems page. `revealProblems` does that only while the
     // strip is hidden, so a visible terminal or output log stays put.
     void showProblems();

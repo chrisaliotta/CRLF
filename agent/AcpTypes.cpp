@@ -162,6 +162,12 @@ QList<AgentConfigOption> readConfigOptions(const QJsonArray &options)
         option.description = source.value(QLatin1String("description")).toString();
         option.category = source.value(QLatin1String("category")).toString();
         option.currentValue = source.value(QLatin1String("currentValue")).toVariant();
+        option.remembered = source.value(QLatin1String("_meta"))
+                                .toObject()
+                                .value(QLatin1String("crlf"))
+                                .toObject()
+                                .value(QLatin1String("remember"))
+                                .toBool(true);
         for (const QJsonValue &entryValue : source.value(QLatin1String("options")).toArray()) {
             const QJsonObject entry = entryValue.toObject();
             if (!entry.contains(QLatin1String("group"))) {

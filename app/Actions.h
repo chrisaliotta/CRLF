@@ -37,7 +37,15 @@ struct Actions
 
     QAction *explorer;
     QAction *agent;
+    QAction *agentGraph;
+    // The keys of the Agent panel's autopilot controls. They are on no
+    // menu. The first switches autopilot for the conversation in front; the
+    // second is the emergency stop for every agent.
+    QAction *autopilot;
+    QAction *agentStop;
     QAction *terminal;
+    // Opens a shell in a tab beside the documents.
+    QAction *newTerminalTab;
     QAction *processes;
     QAction *wordWrap;
     QAction *lineNumbers;

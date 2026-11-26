@@ -41,8 +41,14 @@ Actions::Actions(QObject *parent)
     explorer->setCheckable(true);
     agent = make(QStringLiteral("&Agent"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_A));
     agent->setCheckable(true);
+    // Pause is a key a shell does not take, so both work while a terminal
+    // has the keyboard.
+    agentGraph = make(QStringLiteral("Agent &Graph"), QKeySequence());
+    autopilot = make(QStringLiteral("Agent Autopilot"), QKeySequence(Qt::Key_Pause));
+    agentStop = make(QStringLiteral("Stop All Agents"), QKeySequence(Qt::SHIFT | Qt::Key_Pause));
     terminal = make(QStringLiteral("&Terminal"), QKeySequence(Qt::CTRL | Qt::Key_QuoteLeft));
     terminal->setCheckable(true);
+    newTerminalTab = make(QStringLiteral("&New Terminal Tab"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_QuoteLeft));
     processes = make(QStringLiteral("&Processes"), QKeySequence());
     processes->setCheckable(true);
     wordWrap = make(QStringLiteral("&Word Wrap"), QKeySequence());

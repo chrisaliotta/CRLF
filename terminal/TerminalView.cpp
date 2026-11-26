@@ -2,19 +2,42 @@
 
 #include <utility>
 
+#include <QApplication>
 #include <QClipboard>
+#include <QContextMenuEvent>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFontMetrics>
-#include <QGuiApplication>
 #include <QKeyEvent>
+#include <QMenu>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QStringList>
 #include <QTimer>
+#include <QUrl>
 #include <QWheelEvent>
 
 namespace {
 
 constexpr int kScrollback = 5000;
+constexpr int kDragScrollMs = 50;
+// Besides white space, what ends the word a double-click selects. A path or
+// a URL is one word.
+const QString kWordBreaks = QStringLiteral("\"'`()[]{}<>|;,");
+
+// Ctrl+C is the copy key only while text is selected; keyPressEvent decides.
+bool copyKey(Qt::KeyboardModifiers mods, int key)
+{
+    return (mods == (Qt::ControlModifier | Qt::ShiftModifier) && key == Qt::Key_C)
+           || (mods == Qt::ControlModifier && key == Qt::Key_Insert);
+}
+
+bool pasteKey(Qt::KeyboardModifiers mods, int key)
+{
+    return ((mods == Qt::ControlModifier || mods == (Qt::ControlModifier | Qt::ShiftModifier)) && key == Qt::Key_V)
+           || (mods == Qt::ShiftModifier && key == Qt::Key_Insert);
+}
 
 VTermModifier modifiers(Qt::KeyboardModifiers mods)
 {
@@ -137,6 +160,10 @@ TerminalView::TerminalView(QWidget *parent)
     setAttribute(Qt::WA_InputMethodEnabled, true);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
+    setAcceptDrops(true);
+    m_dragScroll = new QTimer(this);
+    m_dragScroll->setInterval(kDragScrollMs);
+    connect(m_dragScroll, &QTimer::timeout, this, &TerminalView::scrollDrag);
 
     QFont font(QStringLiteral("Ubuntu Mono"));
     font.setStyleHint(QFont::Monospace);
@@ -260,18 +287,8 @@ QString TerminalView::transcript() const
         return {};
     const int last = m_scrollback.size() + m_rows;
     QStringList rows;
-    for (int line = 0; line < last; ++line) {
-        QString row;
-        for (int col = 0; col < m_cols; ++col) {
-            VTermScreenCell cell;
-            if (!cellAt(line, col, &cell) || cell.chars[0] == uint32_t(-1))
-                continue;
-            row += textFor(cell);
-        }
-        while (row.endsWith(QLatin1Char(' ')))
-            row.chop(1);
-        rows.append(row);
-    }
+    for (int line = 0; line < last; ++line)
+        rows.append(rowText(line, 0, m_cols - 1));
     while (!rows.isEmpty() && rows.last().isEmpty())
         rows.removeLast();
     return rows.join(QLatin1Char('\n'));
@@ -354,36 +371,40 @@ void TerminalView::keyPressEvent(QKeyEvent *event)
 {
     const int key = event->key();
     const Qt::KeyboardModifiers mods = event->modifiers() & ~Qt::KeypadModifier;
-    if (mods == Qt::ControlModifier && key == Qt::Key_C) {
-        if (hasSelection())
-            copySelection();
-        else {
-            stickToBottom();
-            emit inputGenerated(QByteArray(1, '\x03'));
-        }
+    // With nothing selected Ctrl+C is the shell's: it interrupts.
+    if (mods == Qt::ControlModifier && key == Qt::Key_C && !hasSelection()) {
+        beginInput();
+        emit inputGenerated(QByteArray(1, '\x03'));
         return;
     }
-    if (mods == Qt::ControlModifier && key == Qt::Key_V) {
+    if ((mods == Qt::ControlModifier && key == Qt::Key_C) || copyKey(mods, key)) {
+        copySelection();
+        return;
+    }
+    if (pasteKey(mods, key)) {
         pasteClipboard();
+        return;
+    }
+    // Escape puts the selection away before it means anything to the shell.
+    if (key == Qt::Key_Escape && hasSelection()) {
+        clearSelection();
         return;
     }
 
     const VTermModifier mod = modifiers(mods);
     const VTermKey special = specialKey(key);
     if (special != VTERM_KEY_NONE) {
-        stickToBottom();
+        beginInput();
         vterm_keyboard_key(m_vt, special, mod);
         return;
     }
     if ((mods & (Qt::ControlModifier | Qt::AltModifier)) != 0 && key >= Qt::Key_A && key <= Qt::Key_Z) {
-        stickToBottom();
+        beginInput();
         vterm_keyboard_unichar(m_vt, uint32_t(QLatin1Char('a').unicode() + (key - Qt::Key_A)), mod);
         return;
     }
-    if (!(mods & Qt::ControlModifier) && !event->text().isEmpty()) {
-        stickToBottom();
+    if (!(mods & Qt::ControlModifier) && !event->text().isEmpty())
         sendText(event->text());
-    }
 }
 
 void TerminalView::mousePressEvent(QMouseEvent *event)
@@ -391,19 +412,48 @@ void TerminalView::mousePressEvent(QMouseEvent *event)
     if (event->button() != Qt::LeftButton)
         return;
     setFocus();
-    m_anchor = m_focus = pointAt(event->pos());
+    const Point point = pointAt(event->pos());
+    // Qt reports no triple-click: it is a press soon after a double-click.
+    if (m_doubleClick.isValid() && m_doubleClick.elapsed() < QApplication::doubleClickInterval()) {
+        m_doubleClick.invalidate();
+        selectLineAt(point);
+        return;
+    }
+    if (event->modifiers() & Qt::ShiftModifier) {
+        m_focus = point;
+        m_selecting = true;
+    } else {
+        m_anchor = m_focus = point;
+        m_selecting = false;
+    }
     m_dragging = true;
-    m_selecting = false;
+    m_dragPosition = event->pos();
     grabMouse();
     update();
+}
+
+void TerminalView::mouseDoubleClickEvent(QMouseEvent *event)
+{
+    if (event->button() != Qt::LeftButton)
+        return;
+    selectWordAt(pointAt(event->pos()));
+    m_doubleClick.start();
 }
 
 void TerminalView::mouseMoveEvent(QMouseEvent *event)
 {
     if (!m_dragging)
         return;
-    m_focus = pointAt(event->pos());
+    m_dragPosition = event->pos();
+    m_focus = pointAt(m_dragPosition);
     m_selecting = m_anchor.line != m_focus.line || m_anchor.col != m_focus.col;
+    const QRect grid = contentsRect();
+    if (m_dragPosition.y() < grid.top() || m_dragPosition.y() > grid.bottom()) {
+        if (!m_dragScroll->isActive())
+            m_dragScroll->start();
+    } else {
+        m_dragScroll->stop();
+    }
     update();
 }
 
@@ -412,7 +462,51 @@ void TerminalView::mouseReleaseEvent(QMouseEvent *event)
     if (event->button() != Qt::LeftButton || !m_dragging)
         return;
     m_dragging = false;
+    m_dragScroll->stop();
     releaseMouse();
+}
+
+void TerminalView::scrollDrag()
+{
+    const bool above = m_dragPosition.y() < contentsRect().top();
+    m_scrollOffset = qBound(0, m_scrollOffset + (above ? 1 : -1), int(m_scrollback.size()));
+    m_focus = pointAt(m_dragPosition);
+    m_selecting = true;
+    update();
+}
+
+void TerminalView::contextMenuEvent(QContextMenuEvent *event)
+{
+    QMenu menu(this);
+    menu.addAction(QStringLiteral("Copy"), this, &TerminalView::copySelection)->setEnabled(hasSelection());
+    menu.addAction(QStringLiteral("Paste"), this, &TerminalView::pasteClipboard)
+        ->setEnabled(!QGuiApplication::clipboard()->text().isEmpty());
+    menu.addSeparator();
+    menu.addAction(QStringLiteral("Select All"), this, &TerminalView::selectAll);
+    menu.addAction(QStringLiteral("Clear Selection"), this, &TerminalView::clearSelection)
+        ->setEnabled(hasSelection());
+    menu.exec(event->globalPos());
+}
+
+void TerminalView::dragEnterEvent(QDragEnterEvent *event)
+{
+    if (event->mimeData()->hasUrls() || event->mimeData()->hasText())
+        event->acceptProposedAction();
+}
+
+void TerminalView::dropEvent(QDropEvent *event)
+{
+    QStringList paths;
+    for (const QUrl &url : event->mimeData()->urls()) {
+        if (url.isLocalFile())
+            paths.append(url.toLocalFile());
+    }
+    if (paths.isEmpty())
+        paste(event->mimeData()->text());
+    else
+        emit pathsDropped(paths);
+    setFocus();
+    event->acceptProposedAction();
 }
 
 void TerminalView::wheelEvent(QWheelEvent *event)
@@ -447,7 +541,10 @@ bool TerminalView::event(QEvent *event)
     if (event->type() == QEvent::ShortcutOverride) {
         auto *key = static_cast<QKeyEvent *>(event);
         const auto mods = key->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
-        if (mods == Qt::ControlModifier && shellOwns(key->key())) {
+        // These would otherwise run a menu shortcut: Ctrl+Insert and
+        // Shift+Insert are Edit > Copy and Paste on Windows.
+        if ((mods == Qt::ControlModifier && shellOwns(key->key())) || copyKey(mods, key->key())
+            || pasteKey(mods, key->key())) {
             event->accept();
             return true;
         }
@@ -538,7 +635,7 @@ int TerminalView::onClearHistory()
 
 void TerminalView::sendText(const QString &text)
 {
-    stickToBottom();
+    beginInput();
     for (int i = 0; i < text.size();) {
         uint codepoint = text.at(i).unicode();
         if (text.at(i).isHighSurrogate() && i + 1 < text.size() && text.at(i + 1).isLowSurrogate()) {
@@ -558,10 +655,14 @@ void TerminalView::sendText(const QString &text)
 
 void TerminalView::pasteClipboard()
 {
-    const QString text = QGuiApplication::clipboard()->text();
+    paste(QGuiApplication::clipboard()->text());
+}
+
+void TerminalView::paste(const QString &text)
+{
     if (text.isEmpty())
         return;
-    stickToBottom();
+    // sendText drops each \r, so a Windows line ending is one Enter.
     vterm_keyboard_start_paste(m_vt);
     sendText(text);
     vterm_keyboard_end_paste(m_vt);
@@ -575,24 +676,84 @@ void TerminalView::copySelection()
     Point end = m_focus;
     if (start.line > end.line || (start.line == end.line && start.col > end.col))
         std::swap(start, end);
-    QString text;
-    for (int line = start.line; line <= end.line; ++line) {
-        const int from = line == start.line ? start.col : 0;
-        const int to = line == end.line ? end.col : m_cols - 1;
-        QString row;
-        for (int col = from; col <= to; ++col) {
-            VTermScreenCell cell;
-            if (!cellAt(line, col, &cell) || cell.chars[0] == uint32_t(-1))
-                continue;
-            row += textFor(cell);
-        }
-        while (row.endsWith(QLatin1Char(' ')))
-            row.chop(1);
-        if (line != start.line)
-            text += QLatin1Char('\n');
-        text += row;
+    QStringList rows;
+    for (int line = start.line; line <= end.line; ++line)
+        rows.append(rowText(line, line == start.line ? start.col : 0, line == end.line ? end.col : m_cols - 1));
+    // Select All takes in the empty rows under the prompt.
+    while (!rows.isEmpty() && rows.last().isEmpty())
+        rows.removeLast();
+    QGuiApplication::clipboard()->setText(rows.join(QLatin1Char('\n')));
+    clearSelection();
+}
+
+void TerminalView::selectAll()
+{
+    m_anchor = {0, 0};
+    m_focus = {int(m_scrollback.size()) + m_rows - 1, m_cols - 1};
+    m_selecting = true;
+    update();
+}
+
+void TerminalView::clearSelection()
+{
+    if (!m_selecting)
+        return;
+    m_selecting = false;
+    update();
+}
+
+void TerminalView::selectWordAt(const Point &point)
+{
+    const auto inWord = [this, &point](int col) {
+        VTermScreenCell cell;
+        if (!cellAt(point.line, col, &cell))
+            return false;
+        // The second cell of a wide character belongs to the first.
+        if (cell.chars[0] == uint32_t(-1))
+            return true;
+        const QChar first = textFor(cell).at(0);
+        return !first.isSpace() && !kWordBreaks.contains(first);
+    };
+    if (!inWord(point.col))
+        return;
+    int from = point.col;
+    while (from > 0 && inWord(from - 1))
+        --from;
+    int to = point.col;
+    while (to < m_cols - 1 && inWord(to + 1))
+        ++to;
+    m_anchor = {point.line, from};
+    m_focus = {point.line, to};
+    m_selecting = true;
+    update();
+}
+
+void TerminalView::selectLineAt(const Point &point)
+{
+    m_anchor = {point.line, 0};
+    m_focus = {point.line, m_cols - 1};
+    m_selecting = true;
+    update();
+}
+
+QString TerminalView::rowText(int line, int from, int to) const
+{
+    QString row;
+    for (int col = from; col <= to; ++col) {
+        VTermScreenCell cell;
+        if (!cellAt(line, col, &cell) || cell.chars[0] == uint32_t(-1))
+            continue;
+        row += textFor(cell);
     }
-    QGuiApplication::clipboard()->setText(text);
+    while (row.endsWith(QLatin1Char(' ')))
+        row.chop(1);
+    return row;
+}
+
+void TerminalView::beginInput()
+{
+    clearSelection();
+    stickToBottom();
 }
 
 void TerminalView::stickToBottom()
@@ -647,7 +808,9 @@ TerminalView::Point TerminalView::pointAt(const QPoint &pos) const
 
 bool TerminalView::hasSelection() const
 {
-    return m_selecting && (m_anchor.line != m_focus.line || m_anchor.col != m_focus.col);
+    // A double-click on a one-letter word selects one cell, so the flag
+    // alone says whether there is a selection.
+    return m_selecting;
 }
 
 bool TerminalView::cellSelected(int line, int col) const

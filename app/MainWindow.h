@@ -11,12 +11,13 @@
 
 #include <QList>
 #include <QMainWindow>
+#include <QPointer>
 
 #include <functional>
 
-class AgentController;
-class AgentPanel;
-class AgentSession;
+class AgentDock;
+class AgentGraphView;
+class AgentHub;
 class BottomPanel;
 class CommandController;
 class CommandRunner;
@@ -33,11 +34,14 @@ class QMenu;
 class QMenuBar;
 class QSplitter;
 class QThread;
+class QToolButton;
 class SourceControl;
 class SourceControlPanel;
 class SyntaxController;
 class SyntaxRunner;
 class TabWorkspace;
+class TerminalSessions;
+class TerminalView;
 class TitleBar;
 class TrustBar;
 class WindowManager;
@@ -102,6 +106,11 @@ private:
     void gotoLine();
     void editIconTemplates();
     void refreshStatus();
+    // The terminal Edit > Copy and Paste act on: the one with the keyboard,
+    // or the one whose tab is in front. Null when neither is a terminal.
+    TerminalView *activeTerminal() const;
+    // Shows the agent graph as a tab, making it the first time.
+    void showAgentGraph();
     void refreshCompletionStatus();
     void refreshGitActions();
     void finishStartup(const QStringList &paths);
@@ -150,14 +159,17 @@ private:
     CompletionSession *m_completionSession = nullptr;
     CommandRunner *m_commandRunner = nullptr;
     GitClient *m_gitClient = nullptr;
-    AgentSession *m_agentSession = nullptr;
 
     TabWorkspace *m_tabs = nullptr;
     ExplorerPanel *m_explorer = nullptr;
     FindBar *m_findBar = nullptr;
     TrustBar *m_trustBar = nullptr;
     BottomPanel *m_bottom = nullptr;
-    AgentPanel *m_agentPanel = nullptr;
+    // The window's shells, shown by the Terminal panel and by terminal tabs.
+    TerminalSessions *m_terminals = nullptr;
+    AgentDock *m_agentDock = nullptr;
+    // The tab strip deletes the graph when its tab is closed.
+    QPointer<AgentGraphView> m_agentGraph;
     SourceControlPanel *m_sourcePanel = nullptr;
     QSplitter *m_sidebar = nullptr;
 
@@ -167,7 +179,8 @@ private:
     CompletionController *m_completion = nullptr;
     CommandController *m_commands = nullptr;
     GitController *m_git = nullptr;
-    AgentController *m_agents = nullptr;
+    // The window's agents: what a controller is to a feature with one process.
+    AgentHub *m_agentHub = nullptr;
 
     // A toggle action and the panel it shows each set the other. These stop
     // the echo.
@@ -188,6 +201,7 @@ private:
     QActionGroup *m_languageGroup = nullptr;
     QActionGroup *m_themeGroup = nullptr;
     QActionGroup *m_iconThemeGroup = nullptr;
+    QToolButton *m_autopilotIndicator = nullptr;
     QLabel *m_cursorLabel = nullptr;
     QLabel *m_completionLabel = nullptr;
     QLabel *m_languageLabel = nullptr;

@@ -36,4 +36,9 @@ LinuxPath toLinux(const QString &windowsPath);
 
 bool isDistroRoot(const QString &windowsPath);
 
+// The path a distro names `windowsPath` by: its own path for a file on a
+// distro's share, and the drive's mount, /mnt/<drive>/..., for a file on a
+// Windows drive. Any other path is returned as it is.
+QString inDistro(const QString &windowsPath);
+
 } // namespace WslPath

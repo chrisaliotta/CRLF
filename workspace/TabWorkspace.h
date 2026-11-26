@@ -30,6 +30,7 @@ class ProcessesPanel;
 class QLabel;
 class QToolButton;
 class SymbolIndex;
+class TerminalView;
 class Theme;
 
 // The tab strip and the documents behind it. Each tab page is either a
@@ -134,9 +135,25 @@ public:
     // Opens the comparison in the Diff tab, creating it when it is closed.
     // Only one exists; a new comparison replaces the one it shows.
     void showDiff(const DiffContent &content, const QList<LineChange> &changes);
-    // Processes and Diff: pages that are not documents. They sit between the
-    // documents and the + tab, and have no file, pin, or save.
-    bool isToolPage(QWidget *page) const { return page != nullptr && (page == m_processes || page == m_diff); }
+    // Shows a running shell in a tab. The shell belongs to the window's
+    // TerminalSessions; the tab only shows its view, and is not kept in the
+    // session, because a shell cannot be started again where it left off.
+    void addTerminalPage(TerminalView *view, const QString &title);
+    // The shell was renamed. A view that is not in a tab is left alone:
+    // the same signal reaches the shells docked in the Terminal panel.
+    void setTerminalTitle(TerminalView *view, const QString &title);
+    // Shows a page a feature made, such as the agent graph, as a tab, and
+    // brings it to the front. Showing the same widget again only brings it
+    // to the front. Closing the tab deletes the widget.
+    void showToolPage(QWidget *page, const QString &title);
+    // Processes, Diff, terminals, and a feature's own pages: pages that are
+    // not documents. They sit between the documents and the + tab, and have
+    // no file, pin, or save.
+    bool isToolPage(QWidget *page) const
+    {
+        return page != nullptr
+               && (page == m_processes || page == m_diff || m_terminals.contains(page) || m_tools.contains(page));
+    }
     CodeEditor *editorFor(quintptr editorId) const;
     // The text editor open on `path`, or null.
     CodeEditor *editorForPath(const QString &path) const;
@@ -189,6 +206,13 @@ signals:
     void processCancelRequested(const QString &key);
     void processReloadRequested(const QString &key);
     void processServicesRestartRequested();
+    // Move to Panel on a terminal tab. The view has left the tab strip and
+    // its shell goes on running.
+    void terminalDockRequested(TerminalView *view);
+    // The name typed for a terminal tab. Empty restores the shell's own.
+    void terminalRenamed(TerminalView *view, const QString &name);
+    // A terminal tab was closed, which ends its shell.
+    void terminalClosed(TerminalView *view);
 
 private:
     struct Page {
@@ -272,6 +296,10 @@ private:
     ProcessOrchestrator *m_orchestrator;
     ProcessesPanel *m_processes = nullptr;
     DiffView *m_diff = nullptr;
+    // The shells shown as tabs. Each page is a TerminalView.
+    QSet<QWidget *> m_terminals;
+    // The pages shown with showToolPage.
+    QSet<QWidget *> m_tools;
     bool m_adjustingTabs = false;
     const Theme *m_theme;
     // Empty page behind the always-last + tab, which scrolls with the

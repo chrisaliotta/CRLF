@@ -17,7 +17,8 @@ class AgentTerminals : public QObject
     Q_OBJECT
 
 public:
-    explicit AgentTerminals(QObject *parent = nullptr);
+    // `keyPrefix` is the Processes key of each command, less its id.
+    explicit AgentTerminals(const QString &keyPrefix, QObject *parent = nullptr);
     ~AgentTerminals() override;
 
     void setOrchestrator(ProcessOrchestrator *orchestrator) { m_orchestrator = orchestrator; }
@@ -29,6 +30,9 @@ public:
     // `done` gets { exitCode, signal } when the process exits, at once if it has.
     void waitForExit(const QString &terminalId, std::function<void(const QJsonObject &)> done);
     void kill(const QString &terminalId);
+    // Kills every command still running. Each stays known, so the agent
+    // can still read its output and its exit.
+    void killAll();
     // Kills the process if it is still running and forgets the terminal.
     void release(const QString &terminalId);
     void releaseAll();
@@ -45,6 +49,7 @@ private:
     void absorb(Terminal *terminal, const QByteArray &bytes);
     static QJsonObject exitStatus(const Terminal *terminal);
 
+    QString m_keyPrefix;
     ProcessOrchestrator *m_orchestrator = nullptr;
     QHash<QString, Terminal *> m_terminals;
     int m_next = 0;

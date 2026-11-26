@@ -21,7 +21,8 @@ struct SeedCounts
 //   application.crlf a copy of `applicationFile`, the active application
 //                    file, whatever its name. In the copy,
 //                    ${programDir}/scripts and ${appDir}/scripts become
-//                    .crlf/scripts, and ${appDir}/rules becomes .crlf/rules.
+//                    .crlf/scripts, ${appDir}/rules becomes .crlf/rules, and
+//                    ${appDir}/prices.json becomes .crlf/prices.json.
 //                    The workspace's other settings files are read before
 //                    it, so they win over it.
 //   workspace.crlf   created empty when `target` has no other <name>.crlf
@@ -29,8 +30,9 @@ struct SeedCounts
 //   .crlf/scripts    the files under `shippedScripts`, then the application's
 //                    .crlf/scripts, which wins on a shared path.
 //   .crlf/rules      the application's .crlf/rules.
+//   .crlf/prices.json the application's price list, when it has one.
 //
-// application.crlf, a script, or a rule already in the workspace is skipped,
+// application.crlf, a script, a rule, or the price list already in the workspace is skipped,
 // or overwritten when `replaceExisting` is set. Nothing is deleted, and key
 // files are never copied: a workspace is usually a git repository.
 SeedCounts seedWorkspace(const QString &applicationFile, const QString &shippedScripts, const QString &target,

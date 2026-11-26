@@ -12,8 +12,8 @@ enum class AgentAccess { Allow, Ask, Review, Deny };
 
 // Read: files, editor state, problems, git status, and the terminal's text.
 // Write: fs/write_text_file and _crlf/fs/delete. Terminal: running a command or typing into the
-// user's terminal.
-enum class AgentAction { Read, Write, Terminal };
+// user's terminal. Agents: starting another agent as a worker, with _crlf/agent/spawn.
+enum class AgentAction { Read, Write, Terminal, Agents };
 
 // The `permissions` object of one `agents` entry in a .crlf file.
 struct AgentPermissions
@@ -21,6 +21,7 @@ struct AgentPermissions
     AgentAccess read = AgentAccess::Allow;
     AgentAccess write = AgentAccess::Review;
     AgentAccess terminal = AgentAccess::Ask;
+    AgentAccess agents = AgentAccess::Ask;
 };
 
 // allow, ask, review, or deny. Anything else is `fallback`.

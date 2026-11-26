@@ -29,10 +29,18 @@ One file per decision: what was decided, why, and what was decided against. The 
 | [0021](0021-definitions-come-from-the-completion-script.md) | Ctrl+click asks the completion script for a definition | accepted | `services/`, `editor/`, `scripts/` |
 | [0022](0022-save-runs-off-the-ui-thread.md) | A save is written off the UI thread, and the tab stays modified until it lands | accepted | `workspace/`, `agent/`, `app/` |
 | [0023](0023-several-windows.md) | Several independent windows in one process | accepted | `app/`, `io/` |
+| [0024](0024-shells-belong-to-the-window.md) | A window's shells belong to the window, and one can be shown in a tab | accepted | `terminal/`, `workspace/`, `app/` |
+| [0025](0025-the-agent-addresses-the-users-terminals.md) | The agent addresses the user's terminals by id, and waits for output itself | accepted | `agent/`, `terminal/`, `scripts/` |
+| [0026](0026-autopilot-overrides-the-terminal-permission.md) | Autopilot is a runtime override of the terminal permission that only the user switches on | accepted; controls amended by 0027 | `agent/`, `app/` |
+| [0027](0027-several-agents-per-window.md) | A window holds several agents, owned by a hub, and each has its own autopilot | accepted | `agent/`, `app/`, `workspace/` |
+| [0028](0028-a-folder-scope-refuses-and-always-asks.md) | A folder scope refuses file access outside it and always asks for the terminal | accepted | `agent/`, `project/`, `scripts/` |
+| [0029](0029-orchestration-is-five-editor-methods.md) | Orchestration is five editor methods, and the agent's script decides how work is divided | accepted | `agent/`, `scripts/` |
+| [0030](0030-variables-are-filled-in-when-the-file-is-read.md) | A `.crlf` file's own variables are filled in when the file is read | accepted | `project/`, `process/` |
+| [0031](0031-an-agent-says-which-setting-is-not-remembered.md) | An agent says which of its settings is not remembered; Orchestrate is one | accepted | `agent/`, `scripts/` |
 
 ## Waiting on an answer
 
-Records 0001 to 0015, 0017, and 0018 were backfilled from documents and comments that already existed. Where those did not give a reason, the record says so instead of supplying one. Records 0016, 0019, and 0020 were made during the November 2026 refactor, and 0021 to 0023 from the answers to the questions that review raised.
+Records 0001 to 0015, 0017, and 0018 were backfilled from documents and comments that already existed. Where those did not give a reason, the record says so instead of supplying one. Records 0016, 0019, and 0020 were made during the November 2026 refactor, and 0021 to 0023 from the answers to the questions that review raised. Records 0024 and 0025 were made with the terminal tabs and the agent's use of the user's terminal, and 0026 with autopilot. Records 0027 to 0029 were made with several agents per window, folder scopes, and orchestration, 0030 with the `variables` key, and 0031 with the Orchestrate setting.
 
 | Record | Question |
 | --- | --- |
