@@ -67,8 +67,11 @@ public:
     void newDocument();
     // Focuses the existing tab when the file is already open.
     void openFile(const QString &path);
-    // Points tabs at a renamed/moved file, or at files inside a moved folder.
+    // Points tabs at a renamed file, or at files inside a renamed folder.
     void retargetPath(const QString &from, const QString &to);
+    // Closes every document at `path` or inside it, without asking to save.
+    // Saving would write the text back onto a path the explorer just cleared.
+    void closeDocumentsAt(const QString &path);
     // A save takes the text now and writes it off the UI thread. The tab
     // stays modified until the file holds that text, and is marked saved
     // then only if it was not edited meanwhile. fileSaved or saveFailed

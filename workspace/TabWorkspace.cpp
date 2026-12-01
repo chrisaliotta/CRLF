@@ -272,6 +272,17 @@ void TabWorkspace::retargetPath(const QString &from, const QString &to)
     emit statusChanged();
 }
 
+void TabWorkspace::closeDocumentsAt(const QString &path)
+{
+    const QString root = absolutePath(path);
+    QList<QWidget *> closing;
+    for (auto it = m_pages.cbegin(); it != m_pages.cend(); ++it) {
+        if (pathInside(absolutePath(it->file.path()), root))
+            closing.append(it.key());
+    }
+    for (QWidget *page : closing)
+        removePage(page, true);
+}
 
 void TabWorkspace::showProcesses()
 {

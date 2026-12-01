@@ -838,6 +838,7 @@ void MainWindow::connectPanels()
     connect(m_explorer, &ExplorerPanel::newWindowRequested, m_manager, &WindowManager::newWindow);
     connect(m_explorer, &ExplorerPanel::fileActivated, m_tabs, &TabWorkspace::openFile);
     connect(m_explorer, &ExplorerPanel::pathMoved, m_tabs, &TabWorkspace::retargetPath);
+    connect(m_explorer, &ExplorerPanel::pathClosed, m_tabs, &TabWorkspace::closeDocumentsAt);
     connect(m_explorer, &ExplorerPanel::closeRequested, this,
             [this] { m_actions.explorer->setChecked(false); });
     connect(m_explorer, &ExplorerPanel::virtualFoldersEdited, this, [this](const QList<FileGroup> &groups) {

@@ -75,8 +75,11 @@ public:
 signals:
     void fileActivated(const QString &path);
     void rootPathChanged(const QString &path);
-    // A file or folder was renamed or moved, so open tabs can follow it.
+    // A file or folder was renamed, so open tabs can follow it.
     void pathMoved(const QString &from, const QString &to);
+    // A file or folder was deleted or moved away. An open tab on it closes,
+    // so a later save cannot write the text back to the old path.
+    void pathClosed(const QString &path);
     void closeRequested();
     // The edited group list. MainWindow writes it into a workspace file.
     void virtualFoldersEdited(const QList<FileGroup> &groups);

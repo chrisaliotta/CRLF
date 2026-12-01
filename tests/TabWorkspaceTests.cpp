@@ -6,7 +6,8 @@
 // must not cost: a write that fails, or text typed while a write is running,
 // leaves the tab modified, and saves of one file land in order. These are
 // the paths a user's work can be lost on, so they are pinned with a real
-// folder and the real widgets. The last case confirms that a terminal shown
+// folder and the real widgets. Closing a path the explorer removed must
+// drop the tab without writing, or a save would recreate the file. The last case confirms that a terminal shown
 // in a tab stays out of the session the tabs are restored from. The window is not shown; the suite runs on
 // Qt's offscreen platform. See docs/decisions/0022-save-runs-off-the-ui-thread.md.
 
@@ -173,6 +174,25 @@ private slots:
         m_tabs->closeTab(m_tabs->currentIndex());
         QCOMPARE(m_tabs->documentCount(), 1);
         QVERIFY(m_tabs->currentEditor()->document()->isModified());
+    }
+
+    // The explorer deleted or moved the file. Asking to save would write
+    // the unsaved text back to the path that no longer has it.
+    void aRemovedPathClosesItsTabWithoutWriting()
+    {
+        m_tabs->currentEditor()->insertPlainText(QStringLiteral("zero\n"));
+        const QString nested = QDir(m_directory->path()).filePath(QStringLiteral("sub/b.txt"));
+        QDir(m_directory->path()).mkdir(QStringLiteral("sub"));
+        writeFile(nested, "bee\n");
+        m_tabs->openFile(nested);
+        QTRY_VERIFY_WITH_TIMEOUT(m_tabs->editorForPath(nested) != nullptr, kWaitMs);
+        m_tabs->editorForPath(nested)->insertPlainText(QStringLiteral("more\n"));
+
+        m_tabs->closeDocumentsAt(m_directory->path());
+        QCOMPARE(m_tabs->documentCount(), 1);
+        QVERIFY(m_tabs->currentEditor()->filePath().isEmpty());
+        QCOMPARE(readFile(m_path), QByteArray("one\n"));
+        QCOMPARE(readFile(nested), QByteArray("bee\n"));
     }
 
     // Save writes the text and then closes the tab. The tab must not go

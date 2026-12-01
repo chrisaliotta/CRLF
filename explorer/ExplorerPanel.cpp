@@ -916,6 +916,7 @@ void ExplorerPanel::paste(const QString &directory)
             return;
         }
         m_model->discard(source);
+        emit pathClosed(source);
         emit pathMoved(source, destination);
     }
     if (m_clipboardCut)
@@ -1072,6 +1073,7 @@ void ExplorerPanel::confirmAndMove(const QStringList &sources, const QString &di
         }
         m_model->discard(source);
         forgetClipboard(source);
+        emit pathClosed(source);
         emit pathMoved(source, destination);
     }
     m_model->refresh(target);
@@ -1197,6 +1199,7 @@ void ExplorerPanel::deletePaths(const QStringList &paths)
         }
         m_model->discard(path);
         forgetClipboard(path);
+        emit pathClosed(path);
     }
 }
 
