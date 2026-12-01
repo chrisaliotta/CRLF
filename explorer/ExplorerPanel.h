@@ -5,6 +5,7 @@
 
 #include <QColor>
 #include <QHash>
+#include <QSet>
 #include <QStringList>
 #include <QWidget>
 
@@ -56,10 +57,13 @@ public:
     // a dot. The name keeps the explorer colors.
     void setGitBadges(const QHash<QString, GitBadge> &badges);
     void setGitColors(const QColor &added, const QColor &modified, const QColor &deleted, const QColor &conflicted);
-    // Muted names, the folders that contain the file in front, and that file.
-    void setNameColors(const QColor &muted, const QColor &path, const QColor &open);
+    // Muted names, the folders that contain the file in front, every open
+    // file, and the file in front.
+    void setNameColors(const QColor &muted, const QColor &path, const QColor &open, const QColor &active);
     // Empty when the front tab has no saved path.
     void setActivePath(const QString &path);
+    // Saved paths of the documents open in tabs.
+    void setOpenPaths(const QStringList &paths);
     // True while the tree has the keyboard, so Cut, Copy, and Paste act on it.
     bool hasTreeFocus() const;
     void cutSelection();
@@ -145,9 +149,12 @@ private:
     QStringList m_dragPaths;
     // The file in front. Folders that contain it take the path color.
     QString m_activePath;
+    // Lower-case cleaned paths of every open document.
+    QSet<QString> m_openPaths;
     QColor m_nameColor;
     QColor m_pathColor;
     QColor m_openColor;
+    QColor m_activeColor;
     // Set while a New File or New Folder row is waiting for its name. The
     // original path is the stand-in on disk; the current path follows a
     // successful rename.

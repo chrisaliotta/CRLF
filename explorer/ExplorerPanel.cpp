@@ -99,8 +99,9 @@ QStringList outermostPaths(const QStringList &paths)
 } // namespace
 
 // Draws a cut or in-progress drag row faded so the two states read at a glance.
-// The name is muted, the open file's color, or the color of the folders that
-// contain it. A git letter or folder dot is drawn at the right in its own color.
+// A name is muted, an open tab's color, the file in front, or the color of
+// the folders that contain that file. A git letter or folder dot is drawn
+// at the right in its own color.
 class ExplorerDelegate : public QStyledItemDelegate
 {
 public:
@@ -119,10 +120,12 @@ public:
         const auto badge = m_panel->m_gitBadges.constFind(path.toLower());
         const bool marked = !path.isEmpty() && badge != m_panel->m_gitBadges.cend();
         QColor name = m_panel->m_nameColor;
-        if (!path.isEmpty() && !m_panel->m_activePath.isEmpty()) {
-            if (samePath(path, m_panel->m_activePath))
+        if (!path.isEmpty()) {
+            if (!m_panel->m_activePath.isEmpty() && samePath(path, m_panel->m_activePath))
+                name = m_panel->m_activeColor;
+            else if (m_panel->m_openPaths.contains(path.toLower()))
                 name = m_panel->m_openColor;
-            else if (pathInside(m_panel->m_activePath, path))
+            else if (!m_panel->m_activePath.isEmpty() && pathInside(m_panel->m_activePath, path))
                 name = m_panel->m_pathColor;
         }
         QStyleOptionViewItem styled(option);
@@ -532,11 +535,25 @@ void ExplorerPanel::setGitColors(const QColor &added, const QColor &modified, co
     m_tree->viewport()->update();
 }
 
-void ExplorerPanel::setNameColors(const QColor &muted, const QColor &path, const QColor &open)
+void ExplorerPanel::setNameColors(const QColor &muted, const QColor &path, const QColor &open, const QColor &active)
 {
     m_nameColor = muted;
     m_pathColor = path;
     m_openColor = open;
+    m_activeColor = active;
+    m_tree->viewport()->update();
+}
+
+void ExplorerPanel::setOpenPaths(const QStringList &paths)
+{
+    QSet<QString> open;
+    for (const QString &path : paths) {
+        if (!path.isEmpty())
+            open.insert(QDir::cleanPath(path).toLower());
+    }
+    if (open == m_openPaths)
+        return;
+    m_openPaths = open;
     m_tree->viewport()->update();
 }
 

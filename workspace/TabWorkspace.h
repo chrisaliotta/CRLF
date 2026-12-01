@@ -15,6 +15,7 @@
 #include <QPointer>
 #include <QSet>
 #include <QSharedPointer>
+#include <QStringList>
 #include <QTabWidget>
 
 #include <functional>
@@ -175,6 +176,8 @@ public:
 
     // Open documents; count() also includes the trailing + tab.
     int documentCount() const;
+    // Saved paths of the open documents. An untitled tab is left out.
+    QStringList documentPaths() const;
 
 signals:
     // Cursor moved, document swapped, or file identity changed; the status

@@ -90,6 +90,7 @@ Theme Theme::fromJsonFile(const QString &path)
     theme.explorerForeground = editorColor("explorerForeground", theme.gutterForeground);
     theme.explorerPath = editorColor("explorerPath", theme.foreground);
     theme.explorerOpen = editorColor("explorerOpen", theme.foreground);
+    theme.explorerActive = editorColor("explorerActive", theme.explorerOpen);
 
     const bool light = theme.background.lightness() >= 128;
     const QColor completionBackground(editor.value(QLatin1String("completionBackground")).toString());

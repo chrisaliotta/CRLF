@@ -23,7 +23,7 @@ The search runs again when the scoped folder, `depth`, or `hide` changes.
 - **Status bar**: the branch of the repository that holds the file in front, its ahead and behind counts, and how many files changed. Clicking it opens the branch menu.
 - **Gutter**: an editor on a tracked file draws a bar beside each line that differs from the staged copy: green for added, blue for changed, and a red wedge where lines were deleted. The bars follow typing after a short pause.
 
-The letters and dots use the theme's `gitAdded`, `gitModified`, `gitDeleted`, and `gitConflicted` editor keys. A theme that leaves them out uses its terminal green, blue, red, and magenta. The name itself uses `explorerForeground`, `explorerPath`, and `explorerOpen`.
+The letters and dots use the theme's `gitAdded`, `gitModified`, `gitDeleted`, and `gitConflicted` editor keys. A theme that leaves them out uses its terminal green, blue, red, and magenta. The name itself uses `explorerForeground`, `explorerPath`, `explorerOpen`, and `explorerActive`.
 
 ## Comparing versions
 

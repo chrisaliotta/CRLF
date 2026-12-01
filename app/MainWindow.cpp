@@ -1103,7 +1103,8 @@ void MainWindow::applyTheme(const Theme *theme)
     if (!m_agentGraph.isNull())
         m_agentGraph->setTheme(theme);
     m_terminals->setColors(theme->foreground, theme->background, theme->selection, theme->terminal);
-    m_explorer->setNameColors(theme->explorerForeground, theme->explorerPath, theme->explorerOpen);
+    m_explorer->setNameColors(theme->explorerForeground, theme->explorerPath, theme->explorerOpen,
+                              theme->explorerActive);
     m_explorer->setGitColors(theme->gitAdded, theme->gitModified, theme->gitDeleted, theme->gitConflicted);
     m_sourcePanel->setToneColors(theme->gitAdded, theme->gitModified, theme->gitDeleted, theme->gitConflicted);
     setStyleSheet(chromeStyleSheet(*theme));
@@ -1127,6 +1128,7 @@ void MainWindow::refreshStatus()
     QWidget *page = m_tabs->currentWidget();
     const bool document = page != nullptr && !m_tabs->isToolPage(page);
     m_explorer->setActivePath(document ? m_tabs->fileFor(page).path() : QString());
+    m_explorer->setOpenPaths(m_tabs->documentPaths());
 
     // Whatever the tab in front leaves enabled, a terminal in use takes
     // Copy and Paste.

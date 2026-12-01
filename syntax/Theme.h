@@ -36,11 +36,13 @@ public:
     QColor gitDeleted;
     QColor gitConflicted;
     // Explorer names. A theme that omits these uses the gutter color for
-    // ordinary rows and the editor text color for the open file and the
-    // folders that contain it.
+    // ordinary rows, the editor text color for an open file and for the
+    // folders that contain the file in front, and that same text color for
+    // the file in front.
     QColor explorerForeground;
     QColor explorerPath;
     QColor explorerOpen;
+    QColor explorerActive;
     // Completion list and the signature hint above the caret. A theme that
     // omits these gets a panel that stays readable on that editor background.
     QColor completionBackground;

@@ -149,6 +149,16 @@ int TabWorkspace::documentCount() const
     return m_pages.size();
 }
 
+QStringList TabWorkspace::documentPaths() const
+{
+    QStringList paths;
+    for (auto it = m_pages.cbegin(); it != m_pages.cend(); ++it) {
+        if (!it->file.path().isEmpty())
+            paths.append(it->file.path());
+    }
+    return paths;
+}
+
 CodeEditor *TabWorkspace::currentEditor() const
 {
     return qobject_cast<CodeEditor *>(currentWidget());
@@ -958,6 +968,9 @@ void TabWorkspace::removePage(QWidget *page, bool keepOne)
             m_untitledCount = 0;
         unwatchFile(closed);
         orderPinnedTabs();
+        // Closing a tab that is not in front does not change the current
+        // page, and the explorer still needs the shorter list of open files.
+        emit statusChanged();
     }
     page->deleteLater();
     if (keepOne && documentCount() == 0)

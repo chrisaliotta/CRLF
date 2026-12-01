@@ -10,6 +10,7 @@
     "explorerForeground": "#909090",
     "explorerPath": "#0451a5",
     "explorerOpen": "#1f1f1f",
+    "explorerActive": "#0451a5",
     "codeBlockBackground": "#f0f2f5",
     "diagnosticError": "#a31515",
     "diagnosticWarning": "#795e26",
