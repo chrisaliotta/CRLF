@@ -4,7 +4,17 @@
 #include <QEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QResizeEvent>
 #include <QToolButton>
+
+namespace {
+
+// A document tab is no wider than this, and no narrower than the icon,
+// an ellipsis, and the close button once the bar fills up.
+constexpr int kMaxTabWidth = 240;
+constexpr int kMinTabWidth = 96;
+
+} // namespace
 
 DocumentTabBar::DocumentTabBar(QWidget *parent)
     : QTabBar(parent)
@@ -49,6 +59,88 @@ void DocumentTabBar::tabLayoutChange()
     QTabBar::tabLayoutChange();
     // The arrows are created the first time the tabs overflow.
     applyScrollButtonColor();
+    updateWidthCap();
+    fitTitleButtons();
+}
+
+void DocumentTabBar::resizeEvent(QResizeEvent *event)
+{
+    QTabBar::resizeEvent(event);
+    updateWidthCap();
+    fitTitleButtons();
+}
+
+QSize DocumentTabBar::minimumTabSizeHint(int index) const
+{
+    // The full label is the preferred width, not a minimum, so the bar can
+    // narrow and the names can ellipsize.
+    if (index == count() - 1)
+        return QTabBar::minimumTabSizeHint(index);
+    QSize hint = QTabBar::minimumTabSizeHint(index);
+    hint.setWidth(qMin(hint.width(), kMinTabWidth));
+    return hint;
+}
+
+QSize DocumentTabBar::tabSizeHint(int index) const
+{
+    QSize hint = QTabBar::tabSizeHint(index);
+    // The + button stays as wide as its label. A cap squeezes the others
+    // only once their names no longer fit on the bar.
+    if (m_widthCap <= 0 || index == count() - 1 || hint.width() <= m_widthCap)
+        return hint;
+    hint.setWidth(qMax(m_widthCap, m_minTabWidth));
+    return hint;
+}
+
+void DocumentTabBar::setTabWidthCap(int cap, int minimum)
+{
+    if (m_widthCap == cap && m_minTabWidth == minimum)
+        return;
+    m_widthCap = cap;
+    m_minTabWidth = minimum;
+    updateGeometry();
+}
+
+void DocumentTabBar::updateWidthCap()
+{
+    if (width() <= 0)
+        return;
+    const int documents = count() - 1;
+    if (documents <= 0) {
+        setTabWidthCap(kMaxTabWidth, kMinTabWidth);
+        return;
+    }
+    const int plus = QTabBar::tabSizeHint(count() - 1).width();
+    const int available = qMax(0, width() - plus);
+    int natural = 0;
+    for (int i = 0; i < documents; ++i)
+        natural += qMin(uncappedWidth(i), kMaxTabWidth);
+    const int cap = natural <= available ? kMaxTabWidth : qMax(kMinTabWidth, available / documents);
+    setTabWidthCap(cap, kMinTabWidth);
+}
+
+void DocumentTabBar::fitTitleButtons()
+{
+    for (int i = 0; i < count() - 1; ++i) {
+        QWidget *left = tabButton(i, QTabBar::LeftSide);
+        if (left == nullptr)
+            continue;
+        const QRect rect = tabRect(i);
+        if (!rect.isValid())
+            continue;
+        QWidget *right = tabButton(i, QTabBar::RightSide);
+        // The title's size hint is the full name, so a fitted title would
+        // run underneath the close button. Stop at the button Qt placed,
+        // and keep that button above the title so the click reaches it.
+        int leftWidth = rect.width();
+        if (right != nullptr && right->geometry().left() > rect.left()) {
+            leftWidth = right->geometry().left() - rect.left();
+            right->raise();
+        }
+        const int height = qMin(rect.height(), qMax(left->sizeHint().height(), 1));
+        const int y = rect.top() + (rect.height() - height) / 2;
+        left->setGeometry(rect.left(), y, qMax(0, leftWidth), height);
+    }
 }
 
 void DocumentTabBar::paintEvent(QPaintEvent *event)

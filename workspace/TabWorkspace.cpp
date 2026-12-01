@@ -14,9 +14,13 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QFontMetrics>
+#include <QIcon>
+#include <QResizeEvent>
 #include <QTextCursor>
 #include <QTimer>
 #include <QHBoxLayout>
@@ -731,24 +735,100 @@ CodeEditor *TabWorkspace::addEditor(const DocumentFile &file, const QString &tex
     return editor;
 }
 
+namespace {
+
+// The size hint stays the full name, so the tab still asks for that width.
+// The paint is the name cut with an ellipsis once the tab is narrower.
+class TabTitle : public QLabel
+{
+public:
+    explicit TabTitle(const QString &text, QWidget *parent)
+        : QLabel(parent)
+        , m_full(text)
+    {
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+        QLabel::setText(text);
+    }
+
+    void setFullText(const QString &text)
+    {
+        if (m_full == text)
+            return;
+        m_full = text;
+        updateGeometry();
+        elide();
+    }
+
+    QSize sizeHint() const override
+    {
+        const QFontMetrics metrics(font());
+        return QSize(metrics.horizontalAdvance(m_full), metrics.height());
+    }
+
+    QSize minimumSizeHint() const override
+    {
+        const QFontMetrics metrics(font());
+        return QSize(metrics.horizontalAdvance(QStringLiteral("\u2026")), metrics.height());
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QLabel::resizeEvent(event);
+        elide();
+    }
+
+    void changeEvent(QEvent *event) override
+    {
+        QLabel::changeEvent(event);
+        if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange)
+            elide();
+    }
+
+private:
+    void elide()
+    {
+        const int width = contentsRect().width();
+        const QString shown = width > 0
+                                  ? QFontMetrics(font()).elidedText(m_full, Qt::ElideRight, width)
+                                  : m_full;
+        if (text() != shown)
+            QLabel::setText(shown);
+    }
+
+    QString m_full;
+};
+
+} // namespace
+
 void TabWorkspace::installTabChrome(QWidget *page)
 {
     const int index = indexOf(page);
     Page &entry = m_pages[page];
 
+    auto *icon = new QLabel(this);
+    icon->setFixedSize(16, 16);
+    icon->setAttribute(Qt::WA_TransparentForMouseEvents);
+    entry.iconLabel = icon;
+
     // The bar draws one font for every tab, so the title is its own label
     // and can be muted or italic on its own. The bar's text is cleared so
-    // the name is not drawn twice.
-    auto *title = new QLabel(entry.title, this);
+    // the name is not drawn twice. The label keeps the full name as its
+    // size hint and draws an ellipsis when the tab is narrower.
+    auto *title = new TabTitle(entry.title, this);
     title->setAttribute(Qt::WA_TransparentForMouseEvents);
     entry.titleLabel = title;
     setTabText(index, QString());
     // Horizontal insets live here. The tab stylesheet's own padding would
     // sit outside these buttons and stack with them.
     auto *titleWrap = new QWidget(this);
+    // Clicks belong to the tab bar, and to the close button when the title
+    // is fitted across the same pixels.
+    titleWrap->setAttribute(Qt::WA_TransparentForMouseEvents);
     auto *titleLayout = new QHBoxLayout(titleWrap);
-    titleLayout->setSpacing(0);
+    titleLayout->setSpacing(4);
     titleLayout->setContentsMargins(10, 0, 8, 0);
+    titleLayout->addWidget(icon);
     titleLayout->addWidget(title);
     tabBar()->setTabButton(index, QTabBar::LeftSide, titleWrap);
 
@@ -1188,6 +1268,13 @@ void TabWorkspace::setTheme(const Theme *theme)
         m_diff->setTheme(theme);
 }
 
+void TabWorkspace::setFileIcon(FileIcon iconFor)
+{
+    m_iconFor = std::move(iconFor);
+    for (auto it = m_pages.keyBegin(); it != m_pages.keyEnd(); ++it)
+        refreshTabTitle(*it);
+}
+
 void TabWorkspace::setTabColors(const QColor &active, const QColor &inactive,
                                 const QColor &separator, const QColor &scrollButton)
 {
@@ -1239,11 +1326,18 @@ void TabWorkspace::refreshTabTitle(QWidget *page)
     QFont font = tabBar()->font();
     font.setItalic(isPageModified(page));
     entry.titleLabel->setFont(font);
-    entry.titleLabel->setText(entry.pinned ? QStringLiteral("\u25C6 ") + entry.title : entry.title);
+    const QString title = entry.pinned ? QStringLiteral("\u25C6 ") + entry.title : entry.title;
+    static_cast<TabTitle *>(entry.titleLabel)->setFullText(title);
     const QColor color = page == currentWidget() ? m_activeTitle : m_inactiveTitle;
     if (color.isValid()) {
         entry.titleLabel->setStyleSheet(
             QStringLiteral("color: %1; background: transparent;").arg(color.name()));
+    }
+    if (entry.iconLabel != nullptr && m_iconFor) {
+        const QString name = entry.file.path().isEmpty() ? QStringLiteral("untitled")
+                                                         : QFileInfo(entry.file.path()).fileName();
+        const QPixmap pixmap = m_iconFor(name).pixmap(QSize(16, 16), entry.iconLabel->devicePixelRatioF());
+        entry.iconLabel->setPixmap(pixmap);
     }
     if (auto *editor = qobject_cast<CodeEditor *>(page))
         editor->setWorkOwner(ownerFor(editor));
@@ -1288,10 +1382,13 @@ void TabWorkspace::showTabMenu(const QPoint &pos)
         return;
     }
     const bool pinned = m_pages[widget(index)].pinned;
+    const QString path = m_pages[widget(index)].file.path();
     QMenu menu(this);
     menu.addAction(pinned ? QStringLiteral("Unpin") : QStringLiteral("Pin"), this, [this, index, pinned] {
         setPinned(index, !pinned);
     });
+    menu.addAction(QStringLiteral("Open in New Window"), this, [this, path] { emit newWindowRequested(path); })
+        ->setEnabled(!path.isEmpty());
     menu.addSeparator();
     menu.addAction(QStringLiteral("Close"), this, [this, index] { closeTabKeepingOne(index); });
     menu.addAction(QStringLiteral("Close Others"), this, [this, index] { closeUnpinned(index, true, false); });

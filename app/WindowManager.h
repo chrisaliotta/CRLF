@@ -35,6 +35,8 @@ public:
     void openPaths(const QStringList &paths);
     // A new window, scoped to `folder` when one is given.
     void newWindow(const QString &folder = QString());
+    // A new window with `path` open. The tab it was opened from stays.
+    void openFileInNewWindow(const QString &path);
     // Closes every window. Each is kept in the session.
     void quit();
 
@@ -76,6 +78,8 @@ public:
 private:
     MainWindow *addWindow();
     void restore(QList<WindowSession> windows, const QStringList &paths);
+    // An empty folder is a window with no explorer. `paths` open in it.
+    void openWindow(const QString &folder, const QStringList &paths);
     // Writes every open window to the session file. Nothing is written
     // until every window of the last run has its tabs back, or the file
     // would be replaced by a part of itself.

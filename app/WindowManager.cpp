@@ -133,13 +133,23 @@ void WindowManager::openPaths(const QStringList &paths)
 
 void WindowManager::newWindow(const QString &folder)
 {
+    openWindow(folder, {});
+}
+
+void WindowManager::openFileInNewWindow(const QString &path)
+{
+    openWindow({}, {path});
+}
+
+void WindowManager::openWindow(const QString &folder, const QStringList &paths)
+{
     WindowSession state;
     state.folder = folder;
     state.saveDirectory = folder;
     state.explorer = !folder.isEmpty();
     const QPointer<MainWindow> front = m_front;
     MainWindow *window = addWindow();
-    window->restore(state, {});
+    window->restore(state, paths);
     // Stepped off the window it was opened from, so both can be seen.
     if (!front.isNull())
         window->move(front->pos() + QPoint(32, 32));

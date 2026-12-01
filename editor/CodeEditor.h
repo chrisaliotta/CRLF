@@ -18,6 +18,7 @@ class Highlighter;
 class QEvent;
 class QFocusEvent;
 class QMouseEvent;
+class QWheelEvent;
 class LanguageDefinition;
 class LanguageRegistry;
 class ProcessOrchestrator;
@@ -131,6 +132,7 @@ protected:
     void keyReleaseEvent(QKeyEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
     void leaveEvent(QEvent *event) override;
     void focusOutEvent(QFocusEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;

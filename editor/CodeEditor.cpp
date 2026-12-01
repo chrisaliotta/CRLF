@@ -30,6 +30,7 @@
 #include <QStyleOptionViewItem>
 #include <QTextBlock>
 #include <QToolTip>
+#include <QWheelEvent>
 
 namespace {
 
@@ -833,6 +834,19 @@ void CodeEditor::zoom(int steps)
         zoomOut(-steps);
     applyTabStop();
     updateGutterWidth();
+}
+
+void CodeEditor::wheelEvent(QWheelEvent *event)
+{
+    // One notch is 120 units. Held Control changes the font instead of scrolling.
+    if (event->modifiers() & Qt::ControlModifier) {
+        const int steps = event->angleDelta().y() / 120;
+        if (steps != 0)
+            zoom(steps);
+        event->accept();
+        return;
+    }
+    QPlainTextEdit::wheelEvent(event);
 }
 
 void CodeEditor::resetZoom()

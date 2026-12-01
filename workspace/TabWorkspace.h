@@ -10,6 +10,7 @@
 
 #include <QAtomicInt>
 #include <QColor>
+#include <QIcon>
 #include <QDateTime>
 #include <QHash>
 #include <QPointer>
@@ -109,6 +110,10 @@ public:
     // opaque fill behind the scroll arrows.
     void setTabColors(const QColor &active, const QColor &inactive, const QColor &separator,
                       const QColor &scrollButton);
+    // File name to the icon drawn beside a document tab. The explorer's
+    // theme supplies it; this module does not include that one.
+    using FileIcon = std::function<QIcon(const QString &fileName)>;
+    void setFileIcon(FileIcon iconFor);
     void setWordWrap(bool wrap);
     void setLineNumbersVisible(bool visible);
     void setBytesPerRow(int count);
@@ -195,6 +200,8 @@ signals:
     void writesFinished();
     // A definition was opened in a file other than the one that was current.
     void fileRevealed(const QString &path);
+    // Open in New Window, on a document that has a path. The tab stays.
+    void newWindowRequested(const QString &path);
     void syntaxRequested(CodeEditor *editor);
     void completionRequested(CodeEditor *editor, const QString &trigger);
     void signatureRequested(CodeEditor *editor);
@@ -224,6 +231,7 @@ private:
     struct Page {
         DocumentFile file;
         QString title;
+        QLabel *iconLabel = nullptr;
         QLabel *titleLabel = nullptr;
         QToolButton *closeButton = nullptr;
         bool pinned = false;
@@ -320,6 +328,7 @@ private:
     int m_hoveredTab = -1;
     QColor m_activeTitle;
     QColor m_inactiveTitle;
+    FileIcon m_iconFor;
     QFileSystemWatcher *m_fileWatcher = nullptr;
     // Command name to the editor whose text was sent as that command's input.
     QHash<QString, QWidget *> m_commandEditors;

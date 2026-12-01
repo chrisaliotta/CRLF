@@ -836,6 +836,7 @@ void MainWindow::connectPanels()
         m_project->reload();
     });
     connect(m_explorer, &ExplorerPanel::newWindowRequested, m_manager, &WindowManager::newWindow);
+    connect(m_tabs, &TabWorkspace::newWindowRequested, m_manager, &WindowManager::openFileInNewWindow);
     connect(m_explorer, &ExplorerPanel::fileActivated, m_tabs, &TabWorkspace::openFile);
     connect(m_explorer, &ExplorerPanel::pathMoved, m_tabs, &TabWorkspace::retargetPath);
     connect(m_explorer, &ExplorerPanel::pathClosed, m_tabs, &TabWorkspace::closeDocumentsAt);
@@ -1019,6 +1020,10 @@ void MainWindow::chooseIconTheme(const QString &name)
     for (QAction *action : m_iconThemeGroup->actions())
         action->setChecked(action->text() == name);
     m_explorer->setIconTheme(m_icons.current());
+    m_tabs->setFileIcon([this](const QString &fileName) {
+        const FileIconTheme *theme = m_icons.current();
+        return theme != nullptr ? theme->iconFor(fileName, false) : QIcon();
+    });
 }
 
 void MainWindow::editIconTemplates()
@@ -1288,6 +1293,10 @@ void MainWindow::applyProject(const Project &project)
     m_explorer->setHidden(project.hide);
     m_icons.setProjectIcons(project.icons);
     m_explorer->setIconTheme(m_icons.current());
+    m_tabs->setFileIcon([this](const QString &fileName) {
+        const FileIconTheme *theme = m_icons.current();
+        return theme != nullptr ? theme->iconFor(fileName, false) : QIcon();
+    });
     m_tabs->setSymbolNavigation(project.navigation);
     m_tabs->setExternalNavigation(project.externalNavigation);
     m_tabs->setSymbolProject(root, project.hide);
