@@ -14,16 +14,21 @@
 #include "syntax/LanguageDefinition.h"
 #include "syntax/Theme.h"
 
+#include <QApplication>
+#include <QClipboard>
 #include <QCursor>
 #include <QEvent>
 #include <QFocusEvent>
 #include <QGuiApplication>
+#include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPointer>
 #include <QTimer>
 #include <QPainter>
+
+#include <algorithm>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QStyleFactory>
@@ -80,6 +85,48 @@ int leadingWhitespace(const QString &text)
     while (length < text.size() && (text.at(length) == QLatin1Char(' ') || text.at(length) == QLatin1Char('\t')))
         ++length;
     return length;
+}
+
+// A fresh cursor, so each caret has its own position. Copies of QTextCursor
+// share their private data until something writes through one of them.
+QTextCursor detachedCaret(QTextDocument *document, int anchor, int position, int verticalX)
+{
+    QTextCursor cursor(document);
+    cursor.setPosition(anchor);
+    cursor.setPosition(position, QTextCursor::KeepAnchor);
+    cursor.setVisualNavigation(true);
+    cursor.setVerticalMovementX(verticalX);
+    return cursor;
+}
+
+QTextCursor detachedCaret(QTextDocument *document, const QTextCursor &source)
+{
+    return detachedCaret(document, source.anchor(), source.position(), source.verticalMovementX());
+}
+
+QString plainSelectedText(const QTextCursor &cursor)
+{
+    QString text = cursor.selectedText();
+    text.replace(QChar(0x2029), QLatin1Char('\n'));
+    text.replace(QChar(0x2028), QLatin1Char('\n'));
+    return text;
+}
+
+// A collapsed caret overlaps another when it sits in that caret's range,
+// including either end. Two ranges overlap when their interiors meet.
+bool caretsOverlap(const QTextCursor &left, const QTextCursor &right)
+{
+    const int leftStart = left.selectionStart();
+    const int leftEnd = left.selectionEnd();
+    const int rightStart = right.selectionStart();
+    const int rightEnd = right.selectionEnd();
+    if (leftStart == leftEnd && rightStart == rightEnd)
+        return leftStart == rightStart;
+    if (leftStart == leftEnd)
+        return leftStart >= rightStart && leftStart <= rightEnd;
+    if (rightStart == rightEnd)
+        return rightStart >= leftStart && rightStart <= leftEnd;
+    return leftStart < rightEnd && rightStart < leftEnd;
 }
 
 enum class Attribute { None, Class, Id };
@@ -222,6 +269,11 @@ CodeEditor::CodeEditor(const LanguageRegistry *registry, QWidget *parent)
     m_autocompleteTimer = new QTimer(this);
     m_autocompleteTimer->setSingleShot(true);
     m_autocompleteTimer->setInterval(100);
+    m_caretTimer = new QTimer(this);
+    connect(m_caretTimer, &QTimer::timeout, this, [this] {
+        m_caretsVisible = !m_caretsVisible;
+        viewport()->update();
+    });
     connect(m_autocompleteTimer, &QTimer::timeout, this, [this] {
         if (m_wantCompletion)
             emit completionRequested(m_trigger);
@@ -921,6 +973,29 @@ QString CodeEditor::keptIndent(const QTextBlock &block) const
     return text.left(leadingWhitespace(text));
 }
 
+void CodeEditor::indentBlock(const QTextBlock &block, int direction, const QString &unit)
+{
+    if (direction > 0) {
+        QTextCursor line(block);
+        line.insertText(unit);
+        return;
+    }
+    const QString text = block.text();
+    int remove = 0;
+    if (text.startsWith(QLatin1Char('\t')))
+        remove = 1;
+    else {
+        const int spaces = unit.startsWith(QLatin1Char('\t')) ? m_indentSize : unit.size();
+        while (remove < spaces && remove < text.size() && text.at(remove) == QLatin1Char(' '))
+            ++remove;
+    }
+    if (remove == 0)
+        return;
+    QTextCursor line(block);
+    line.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, remove);
+    line.removeSelectedText();
+}
+
 void CodeEditor::indentLines(int direction)
 {
     QTextCursor cursor = textCursor();
@@ -935,28 +1010,8 @@ void CodeEditor::indentLines(int direction)
 
     cursor.beginEditBlock();
     const QString unit = indentUnitAt(document()->findBlockByNumber(first));
-    for (int number = first; number <= last; ++number) {
-        const QTextBlock block = document()->findBlockByNumber(number);
-        if (direction > 0) {
-            QTextCursor line(block);
-            line.insertText(unit);
-            continue;
-        }
-        const QString text = block.text();
-        int remove = 0;
-        if (text.startsWith(QLatin1Char('\t')))
-            remove = 1;
-        else {
-            const int spaces = unit.startsWith(QLatin1Char('\t')) ? m_indentSize : unit.size();
-            while (remove < spaces && remove < text.size() && text.at(remove) == QLatin1Char(' '))
-                ++remove;
-        }
-        if (remove == 0)
-            continue;
-        QTextCursor line(block);
-        line.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, remove);
-        line.removeSelectedText();
-    }
+    for (int number = first; number <= last; ++number)
+        indentBlock(document()->findBlockByNumber(number), direction, unit);
     const QTextBlock startBlock = document()->findBlockByNumber(first);
     const QTextBlock endBlock = document()->findBlockByNumber(last);
     QTextCursor selected(document());
@@ -966,17 +1021,425 @@ void CodeEditor::indentLines(int direction)
     cursor.endEditBlock();
 }
 
-void CodeEditor::selectToLineStart()
+void CodeEditor::extendToLineStart(QTextCursor &cursor) const
 {
-    QTextCursor cursor = textCursor();
     const int indent = leadingWhitespace(cursor.block().text());
     const int column = cursor.positionInBlock() == indent ? 0 : indent;
     cursor.setPosition(cursor.block().position() + column, QTextCursor::KeepAnchor);
+}
+
+void CodeEditor::selectToLineStart()
+{
+    QTextCursor cursor = textCursor();
+    extendToLineStart(cursor);
     setTextCursor(cursor);
+}
+
+void CodeEditor::setPrimaryCaret(const QTextCursor &cursor)
+{
+    m_updatingCarets = true;
+    setTextCursor(cursor);
+    m_updatingCarets = false;
+}
+
+void CodeEditor::addCaret(const QTextCursor &cursor)
+{
+    const bool firstExtra = m_carets.isEmpty();
+    if (firstExtra)
+        m_carets.append(detachedCaret(document(), textCursor()));
+    m_carets.append(detachedCaret(document(), cursor));
+    if (firstExtra) {
+        hideCompletions();
+        hideSignature();
+    }
+    if (mergeCarets())
+        return;
+    startCaretBlink();
+    syncPrimaryCaret();
+}
+
+bool CodeEditor::mergeCarets()
+{
+    const int primaryPos = m_carets.last().position();
+    QList<QTextCursor> ordered = m_carets;
+    std::sort(ordered.begin(), ordered.end(), [](const QTextCursor &left, const QTextCursor &right) {
+        if (left.selectionStart() != right.selectionStart())
+            return left.selectionStart() < right.selectionStart();
+        return left.selectionEnd() < right.selectionEnd();
+    });
+
+    QList<QTextCursor> merged;
+    for (const QTextCursor &cursor : ordered) {
+        if (!merged.isEmpty() && caretsOverlap(merged.last(), cursor)) {
+            const int start = qMin(merged.last().selectionStart(), cursor.selectionStart());
+            const int end = qMax(merged.last().selectionEnd(), cursor.selectionEnd());
+            const int verticalX = merged.last().verticalMovementX();
+            merged.last() = detachedCaret(document(), start, end, verticalX);
+            continue;
+        }
+        merged.append(detachedCaret(document(), cursor));
+    }
+
+    if (merged.size() < 2) {
+        const QTextCursor only = merged.isEmpty() ? textCursor() : merged.first();
+        m_carets.clear();
+        setPrimaryCaret(only);
+        stopCaretBlink();
+        return true;
+    }
+
+    int primaryIndex = merged.size() - 1;
+    for (int i = 0; i < merged.size(); ++i) {
+        const QTextCursor &cursor = merged.at(i);
+        if (primaryPos >= cursor.selectionStart() && primaryPos <= cursor.selectionEnd())
+            primaryIndex = i;
+    }
+    if (primaryIndex != merged.size() - 1)
+        merged.move(primaryIndex, merged.size() - 1);
+    m_carets = merged;
+    return false;
+}
+
+void CodeEditor::syncPrimaryCaret()
+{
+    setPrimaryCaret(m_carets.last());
+    viewport()->update();
+    scheduleOverlayRefresh();
+}
+
+void CodeEditor::clearExtraCarets()
+{
+    if (m_carets.isEmpty())
+        return;
+    m_carets.clear();
+    m_placingCarets = false;
+    stopCaretBlink();
+    viewport()->update();
+    scheduleOverlayRefresh();
+}
+
+void CodeEditor::moveExtraCarets(QTextCursor::MoveOperation op, QTextCursor::MoveMode mode, int steps)
+{
+    for (QTextCursor &cursor : m_carets)
+        cursor.movePosition(op, mode, steps);
+    if (!mergeCarets())
+        syncPrimaryCaret();
+}
+
+void CodeEditor::indentExtraCarets(int direction)
+{
+    struct Span {
+        int first;
+        int last;
+        QString unit;
+    };
+    QList<Span> spans;
+    for (const QTextCursor &cursor : std::as_const(m_carets)) {
+        QTextCursor start(document());
+        start.setPosition(cursor.selectionStart());
+        QTextCursor end(document());
+        end.setPosition(cursor.selectionEnd());
+        int first = start.blockNumber();
+        int last = end.blockNumber();
+        if (cursor.hasSelection() && end.positionInBlock() == 0 && last > first)
+            --last;
+        if (last < first)
+            last = first;
+        spans.append({first, last, indentUnitAt(document()->findBlockByNumber(first))});
+    }
+    std::sort(spans.begin(), spans.end(), [](const Span &left, const Span &right) {
+        return left.first < right.first;
+    });
+    QList<Span> covered;
+    for (const Span &span : spans) {
+        if (!covered.isEmpty() && span.first <= covered.last().last) {
+            covered.last().last = qMax(covered.last().last, span.last);
+            continue;
+        }
+        covered.append(span);
+    }
+
+    m_carets.last().beginEditBlock();
+    for (int index = covered.size() - 1; index >= 0; --index) {
+        const Span &span = covered.at(index);
+        for (int number = span.last; number >= span.first; --number)
+            indentBlock(document()->findBlockByNumber(number), direction, span.unit);
+    }
+    m_carets.last().endEditBlock();
+    if (!mergeCarets())
+        syncPrimaryCaret();
+}
+
+void CodeEditor::startCaretBlink()
+{
+    m_caretsVisible = true;
+    // Qt blinks only the widget caret. Hiding it lets every caret, including
+    // the primary, blink from this timer.
+    if (cursorWidth() != 0)
+        setCursorWidth(0);
+    if (!m_caretTimer->isActive())
+        m_caretTimer->start(qMax(1, QApplication::cursorFlashTime() / 2));
+}
+
+void CodeEditor::stopCaretBlink()
+{
+    m_caretTimer->stop();
+    m_caretsVisible = true;
+    if (cursorWidth() == 0)
+        setCursorWidth(1);
+}
+
+template <typename Edit>
+void CodeEditor::editEachCaret(Edit edit)
+{
+    QList<int> order;
+    order.reserve(m_carets.size());
+    for (int i = 0; i < m_carets.size(); ++i)
+        order.append(i);
+    std::sort(order.begin(), order.end(), [this](int left, int right) {
+        return m_carets.at(left).position() > m_carets.at(right).position();
+    });
+    m_carets[order.first()].beginEditBlock();
+    for (int index : order)
+        edit(m_carets[index]);
+    m_carets[order.first()].endEditBlock();
+    if (!mergeCarets())
+        syncPrimaryCaret();
+}
+
+bool CodeEditor::caretMove(const QKeyEvent *event, QTextCursor::MoveOperation *op, int *steps) const
+{
+    const Qt::KeyboardModifiers mods = event->modifiers() & ~Qt::KeypadModifier;
+    const bool word = mods.testFlag(Qt::ControlModifier);
+    *steps = 1;
+    switch (event->key()) {
+    case Qt::Key_Left:
+        *op = word ? QTextCursor::WordLeft : QTextCursor::Left;
+        return true;
+    case Qt::Key_Right:
+        *op = word ? QTextCursor::WordRight : QTextCursor::Right;
+        return true;
+    case Qt::Key_Up:
+        *op = QTextCursor::Up;
+        return true;
+    case Qt::Key_Down:
+        *op = QTextCursor::Down;
+        return true;
+    case Qt::Key_Home:
+        *op = word ? QTextCursor::Start : QTextCursor::StartOfLine;
+        return true;
+    case Qt::Key_End:
+        *op = word ? QTextCursor::End : QTextCursor::EndOfLine;
+        return true;
+    case Qt::Key_PageUp:
+    case Qt::Key_PageDown:
+        *op = event->key() == Qt::Key_PageUp ? QTextCursor::Up : QTextCursor::Down;
+        *steps = qMax(1, viewport()->height() / qMax(1, fontMetrics().lineSpacing()));
+        return true;
+    default:
+        return false;
+    }
+}
+
+void CodeEditor::undo()
+{
+    QPlainTextEdit::undo();
+    clearExtraCarets();
+}
+
+void CodeEditor::redo()
+{
+    QPlainTextEdit::redo();
+    clearExtraCarets();
+}
+
+void CodeEditor::copy()
+{
+    if (m_carets.size() < 2) {
+        QPlainTextEdit::copy();
+        return;
+    }
+    QList<QTextCursor> ordered = m_carets;
+    std::sort(ordered.begin(), ordered.end(), [](const QTextCursor &left, const QTextCursor &right) {
+        return left.selectionStart() < right.selectionStart();
+    });
+    QStringList parts;
+    for (const QTextCursor &cursor : ordered) {
+        if (cursor.hasSelection())
+            parts.append(plainSelectedText(cursor));
+    }
+    if (parts.isEmpty())
+        return;
+    QGuiApplication::clipboard()->setText(parts.join(QLatin1Char('\n')));
+}
+
+void CodeEditor::cut()
+{
+    if (m_carets.size() < 2) {
+        QPlainTextEdit::cut();
+        return;
+    }
+    bool selected = false;
+    for (const QTextCursor &cursor : std::as_const(m_carets))
+        selected = selected || cursor.hasSelection();
+    if (!selected)
+        return;
+    copy();
+    editEachCaret([](QTextCursor &cursor) {
+        if (cursor.hasSelection())
+            cursor.removeSelectedText();
+    });
+}
+
+void CodeEditor::paste()
+{
+    if (m_carets.size() < 2) {
+        QPlainTextEdit::paste();
+        return;
+    }
+    QString text = QGuiApplication::clipboard()->text();
+    if (text.isEmpty())
+        return;
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    editEachCaret([text](QTextCursor &cursor) {
+        if (cursor.hasSelection())
+            cursor.removeSelectedText();
+        cursor.insertText(text);
+    });
+}
+
+bool CodeEditor::handleExtraCarets(QKeyEvent *event)
+{
+    if (m_carets.size() < 2)
+        return false;
+    if (event->key() == Qt::Key_Control || event->key() == Qt::Key_Shift || event->key() == Qt::Key_Alt
+        || event->key() == Qt::Key_Meta) {
+        // Fall-through would edit the widget caret alone. Ctrl still arms the link underline.
+        if (event->key() == Qt::Key_Control && !event->isAutoRepeat())
+            updateSymbolLink(viewport()->mapFromGlobal(QCursor::pos()));
+        return true;
+    }
+
+    if (event->matches(QKeySequence::Undo)) {
+        undo();
+        return true;
+    }
+    if (event->matches(QKeySequence::Redo)) {
+        redo();
+        return true;
+    }
+    if (event->matches(QKeySequence::SelectAll)) {
+        clearExtraCarets();
+        QPlainTextEdit::keyPressEvent(event);
+        return true;
+    }
+    if (event->key() == Qt::Key_Escape) {
+        clearExtraCarets();
+        return true;
+    }
+    if (event->matches(QKeySequence::Copy)) {
+        copy();
+        return true;
+    }
+    if (event->matches(QKeySequence::Cut)) {
+        cut();
+        return true;
+    }
+    if (event->matches(QKeySequence::Paste)) {
+        paste();
+        return true;
+    }
+    if (event->key() == Qt::Key_Space && event->modifiers() == Qt::ControlModifier)
+        return true;
+
+    const Qt::KeyboardModifiers mods = event->modifiers() & ~Qt::KeypadModifier;
+    if (event->key() == Qt::Key_Home && mods == Qt::ShiftModifier) {
+        for (QTextCursor &cursor : m_carets)
+            extendToLineStart(cursor);
+        if (!mergeCarets())
+            syncPrimaryCaret();
+        return true;
+    }
+
+    QTextCursor::MoveOperation op = QTextCursor::NoMove;
+    int steps = 1;
+    if (caretMove(event, &op, &steps)) {
+        const QTextCursor::MoveMode mode = mods.testFlag(Qt::ShiftModifier) ? QTextCursor::KeepAnchor
+                                                                              : QTextCursor::MoveAnchor;
+        moveExtraCarets(op, mode, steps);
+        return true;
+    }
+
+    const bool tab = event->key() == Qt::Key_Tab && event->modifiers() == Qt::NoModifier;
+    const bool backtab = event->key() == Qt::Key_Backtab
+                         || (event->key() == Qt::Key_Tab && event->modifiers() == Qt::ShiftModifier);
+    if (tab || backtab) {
+        bool selected = false;
+        for (const QTextCursor &cursor : std::as_const(m_carets))
+            selected = selected || cursor.hasSelection();
+        if (backtab || selected)
+            indentExtraCarets(tab ? 1 : -1);
+        else
+            editEachCaret([this](QTextCursor &cursor) { cursor.insertText(indentUnitAt(cursor.block())); });
+        return true;
+    }
+
+    const bool plainEnter = (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && mods == Qt::NoModifier;
+    if (plainEnter) {
+        editEachCaret([this](QTextCursor &cursor) {
+            if (cursor.hasSelection())
+                cursor.removeSelectedText();
+            QString inserted = QStringLiteral("\n");
+            if (m_keepIndent)
+                inserted += keptIndent(cursor.block());
+            cursor.insertText(inserted);
+        });
+        return true;
+    }
+
+    if (event->key() == Qt::Key_Backspace || event->key() == Qt::Key_Delete) {
+        const bool word = mods.testFlag(Qt::ControlModifier);
+        const QTextCursor::MoveOperation erase = event->key() == Qt::Key_Backspace
+                                                      ? (word ? QTextCursor::PreviousWord : QTextCursor::PreviousCharacter)
+                                                      : (word ? QTextCursor::NextWord : QTextCursor::NextCharacter);
+        editEachCaret([erase](QTextCursor &cursor) {
+            if (cursor.hasSelection())
+                cursor.removeSelectedText();
+            else if (cursor.movePosition(erase, QTextCursor::KeepAnchor))
+                cursor.removeSelectedText();
+        });
+        return true;
+    }
+
+    const Qt::KeyboardModifiers typing = mods & ~(Qt::ShiftModifier);
+    const bool shortcut = typing == Qt::ControlModifier || typing == Qt::AltModifier;
+    const bool textKey = !event->text().isEmpty() && event->key() != Qt::Key_Return && event->key() != Qt::Key_Enter
+                         && event->key() != Qt::Key_Tab && event->key() != Qt::Key_Backtab;
+    if (textKey && !shortcut) {
+        const QString text = event->text();
+        editEachCaret([text](QTextCursor &cursor) {
+            if (cursor.hasSelection())
+                cursor.removeSelectedText();
+            cursor.insertText(text);
+        });
+        return true;
+    }
+    return true;
+}
+
+void CodeEditor::doSetTextCursor(const QTextCursor &cursor)
+{
+    // Find, go to line, and a session restore move the widget cursor themselves.
+    if (!m_updatingCarets)
+        clearExtraCarets();
+    QPlainTextEdit::doSetTextCursor(cursor);
 }
 
 void CodeEditor::keyPressEvent(QKeyEvent *event)
 {
+    if (handleExtraCarets(event))
+        return;
     if (m_signature != nullptr && m_signature->isVisible() && event->modifiers() == Qt::ControlModifier
         && (event->key() == Qt::Key_Up || event->key() == Qt::Key_Down)) {
         cycleSignature(event->key() == Qt::Key_Up ? -1 : 1);
@@ -1054,6 +1517,20 @@ void CodeEditor::keyReleaseEvent(QKeyEvent *event)
 
 void CodeEditor::mousePressEvent(QMouseEvent *event)
 {
+    if (event->button() == Qt::MiddleButton) {
+        // The base class pastes the selection clipboard on a middle click.
+        if (!isReadOnly()) {
+            m_placingCarets = true;
+            addCaret(cursorForPosition(event->position().toPoint()));
+        }
+        return;
+    }
+    if (event->button() == Qt::LeftButton && event->buttons().testFlag(Qt::MiddleButton) && !isReadOnly()) {
+        addCaret(cursorForPosition(event->position().toPoint()));
+        return;
+    }
+    if (event->button() == Qt::LeftButton)
+        clearExtraCarets();
     if (event->button() == Qt::LeftButton && event->modifiers().testFlag(Qt::ControlModifier)) {
         const QPoint pos = event->position().toPoint();
         updateSymbolLink(pos);
@@ -1078,10 +1555,36 @@ void CodeEditor::mousePressEvent(QMouseEvent *event)
 
 void CodeEditor::mouseMoveEvent(QMouseEvent *event)
 {
+    if (m_placingCarets && event->buttons().testFlag(Qt::MiddleButton)) {
+        const QPoint pos = event->position().toPoint();
+        const QTextCursor at = cursorForPosition(pos);
+        const int block = at.blockNumber();
+        bool placed = m_carets.isEmpty() && textCursor().blockNumber() == block;
+        for (const QTextCursor &cursor : std::as_const(m_carets)) {
+            if (cursor.blockNumber() == block) {
+                placed = true;
+                break;
+            }
+        }
+        if (!placed)
+            addCaret(at);
+        updateSymbolLink(pos);
+        updateDiagnosticTip(pos);
+        return;
+    }
     QPlainTextEdit::mouseMoveEvent(event);
     const QPoint pos = event->position().toPoint();
     updateSymbolLink(pos);
     updateDiagnosticTip(pos);
+}
+
+void CodeEditor::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::MiddleButton) {
+        m_placingCarets = false;
+        return;
+    }
+    QPlainTextEdit::mouseReleaseEvent(event);
 }
 
 void CodeEditor::leaveEvent(QEvent *event)
@@ -1092,12 +1595,44 @@ void CodeEditor::leaveEvent(QEvent *event)
     QToolTip::hideText();
 }
 
+void CodeEditor::focusInEvent(QFocusEvent *event)
+{
+    QPlainTextEdit::focusInEvent(event);
+    if (m_carets.size() > 1)
+        startCaretBlink();
+}
+
 void CodeEditor::focusOutEvent(QFocusEvent *event)
 {
     QPlainTextEdit::focusOutEvent(event);
     clearSymbolLink();
     hideCompletions();
     hideSignature();
+    if (m_caretTimer->isActive()) {
+        m_caretTimer->stop();
+        m_caretsVisible = true;
+        viewport()->update();
+    }
+}
+
+void CodeEditor::inputMethodEvent(QInputMethodEvent *event)
+{
+    clearExtraCarets();
+    QPlainTextEdit::inputMethodEvent(event);
+}
+
+void CodeEditor::paintEvent(QPaintEvent *event)
+{
+    QPlainTextEdit::paintEvent(event);
+    if (m_carets.size() < 2 || !m_caretsVisible)
+        return;
+    QPainter painter(viewport());
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(m_theme != nullptr ? m_theme->foreground : palette().color(QPalette::Text));
+    for (const QTextCursor &cursor : std::as_const(m_carets)) {
+        const QRect rect = cursorRect(cursor);
+        painter.drawRect(rect.left(), rect.top(), 1, rect.height());
+    }
 }
 
 int CodeEditor::foldMarkerWidth() const
@@ -1258,12 +1793,37 @@ void CodeEditor::highlightCurrentLine()
 {
     if (m_theme == nullptr)
         return;
-    QTextEdit::ExtraSelection selection;
-    selection.format.setBackground(m_theme->currentLine);
-    selection.format.setProperty(QTextFormat::FullWidthSelection, true);
-    selection.cursor = textCursor();
-    selection.cursor.clearSelection();
-    QList<QTextEdit::ExtraSelection> selections{selection};
+    QList<QTextEdit::ExtraSelection> selections;
+    const auto addLine = [&](QTextCursor cursor) {
+        QTextEdit::ExtraSelection selection;
+        selection.format.setBackground(m_theme->currentLine);
+        selection.format.setProperty(QTextFormat::FullWidthSelection, true);
+        cursor.clearSelection();
+        selection.cursor = cursor;
+        selections.append(selection);
+    };
+    if (m_carets.size() < 2) {
+        addLine(textCursor());
+    } else {
+        QList<int> lines;
+        for (const QTextCursor &cursor : std::as_const(m_carets)) {
+            if (lines.contains(cursor.blockNumber()))
+                continue;
+            lines.append(cursor.blockNumber());
+            addLine(cursor);
+        }
+        QTextCharFormat selected;
+        selected.setBackground(m_theme->selection);
+        selected.setForeground(m_theme->foreground);
+        for (int i = 0; i < m_carets.size() - 1; ++i) {
+            if (!m_carets.at(i).hasSelection())
+                continue;
+            QTextEdit::ExtraSelection mark;
+            mark.cursor = detachedCaret(document(), m_carets.at(i));
+            mark.format = selected;
+            selections.append(mark);
+        }
+    }
     if (m_tintChanges) {
         for (const ChangeMark &mark : std::as_const(m_changeMarks)) {
             QColor tint = changeColor(mark.kind);

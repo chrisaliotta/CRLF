@@ -9,6 +9,7 @@
 #include <QList>
 #include <QPlainTextEdit>
 
+class QInputMethodEvent;
 class QKeyEvent;
 
 class FoldController;
@@ -27,7 +28,9 @@ class Theme;
 
 // The editing surface for one document: a QPlainTextEdit with a FoldingLayout
 // installed on its document, a gutter (line numbers + fold markers), a
-// current-line highlight, and a theme-driven highlighter.
+// current-line highlight, and a theme-driven highlighter. The middle mouse
+// button adds carets. Typing and editing keys then apply at each of them, and
+// the last caret placed stays the widget cursor.
 class CodeEditor : public QPlainTextEdit
 {
     Q_OBJECT
@@ -103,6 +106,14 @@ public:
     // Highlights every occurrence. An empty term clears the highlights.
     void setFindTerm(const QString &term);
 
+    // Hide QPlainTextEdit's slots. They are not virtual, and the menu calls
+    // them on this class, so the extra carets have to be reached from here.
+    void undo();
+    void redo();
+    void cut();
+    void copy();
+    void paste();
+
     // Gutter geometry and event handling, called by the Gutter child widget.
     int gutterWidth() const;
     void paintGutter(QPaintEvent *event);
@@ -132,9 +143,14 @@ protected:
     void keyReleaseEvent(QKeyEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
     void leaveEvent(QEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
+    void focusInEvent(QFocusEvent *event) override;
     void focusOutEvent(QFocusEvent *event) override;
+    void inputMethodEvent(QInputMethodEvent *event) override;
+    void doSetTextCursor(const QTextCursor &cursor) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
@@ -190,9 +206,28 @@ private:
     QString keptIndent(const QTextBlock &block) const;
     // Adds or removes one indent from each line in the selection.
     void indentLines(int direction);
+    void indentBlock(const QTextBlock &block, int direction, const QString &unit);
     // Shift+Home: extends the selection to the line's first non-whitespace
     // character, or to column 0 when the caret is already there.
+    void extendToLineStart(QTextCursor &cursor) const;
     void selectToLineStart();
+
+    // m_carets is empty while the widget cursor is the only one. The last
+    // entry is that widget cursor.
+    bool handleExtraCarets(QKeyEvent *event);
+    void addCaret(const QTextCursor &cursor);
+    void setPrimaryCaret(const QTextCursor &cursor);
+    // True when the carets collapsed back to the widget cursor.
+    bool mergeCarets();
+    void syncPrimaryCaret();
+    void clearExtraCarets();
+    template <typename Edit>
+    void editEachCaret(Edit edit);
+    void moveExtraCarets(QTextCursor::MoveOperation op, QTextCursor::MoveMode mode, int steps);
+    void indentExtraCarets(int direction);
+    bool caretMove(const QKeyEvent *event, QTextCursor::MoveOperation *op, int *steps) const;
+    void startCaretBlink();
+    void stopCaretBlink();
 
     FoldingLayout *m_layout = nullptr;
     Gutter *m_gutter = nullptr;
@@ -252,4 +287,12 @@ private:
     QHash<int, ChangeKind> m_changeBoundaries;
     bool m_tintChanges = false;
     QList<int> m_lineNumberMap;
+    // Placed with the middle button. Edits run from the last position toward
+    // the first, inside one undo step.
+    QList<QTextCursor> m_carets;
+    // Set around our own setTextCursor. Any other cursor change drops the extras.
+    bool m_updatingCarets = false;
+    bool m_placingCarets = false;
+    class QTimer *m_caretTimer = nullptr;
+    bool m_caretsVisible = true;
 };
