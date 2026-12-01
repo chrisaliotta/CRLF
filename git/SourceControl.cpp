@@ -181,20 +181,25 @@ QString SourceControl::absolutePath(const QString &root, const QString &relative
 QHash<QString, GitBadge> SourceControl::badges() const
 {
     QHash<QString, GitBadge> marks;
+    const QString scope = QDir::cleanPath(m_scope);
     for (auto it = m_status.cbegin(); it != m_status.cend(); ++it) {
         const QString root = it.key();
         for (const GitChange &change : it->changes) {
             const GitBadge badge = badgeFor(change);
             QString path = absolutePath(root, change.path);
             marks.insert(path.toLower(), badge);
+            const QString limit = m_scope.isEmpty() ? root : scope;
             while (true) {
-                path = QFileInfo(path).path();
-                if (path.size() <= root.size())
+                const QString parent = QDir::cleanPath(QFileInfo(path).path());
+                if (samePath(parent, path) || !pathInside(parent, limit))
                     break;
+                path = parent;
                 const QString key = path.toLower();
                 const auto existing = marks.constFind(key);
                 if (existing == marks.cend() || toneRank(badge.tone) > toneRank(existing->tone))
                     marks.insert(key, {QChar(0x2022), badge.tone});
+                if (samePath(path, limit))
+                    break;
             }
         }
     }

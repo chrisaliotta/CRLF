@@ -19,11 +19,11 @@ The search runs again when the scoped folder, `depth`, or `hide` changes.
 ## Seeing changes
 
 - **Source Control** (View > Source Control, Ctrl+Shift+G) lists every repository with its branch, how far it is ahead (↑) or behind (↓) its upstream, and its changes in three groups: Merge Conflicts, Staged Changes, and Changes. Clicking a file opens its diff. A conflicted file opens in the editor instead.
-- **Explorer**: a changed file's name takes its change color, and its letter is drawn at the right of the row. U is untracked, A added, M modified, R renamed, D deleted, and ! conflicted. A folder shows a dot in the strongest color among the changes inside it.
+- **Explorer**: a changed file keeps its name color and draws its letter at the right of the row. U is untracked, A added, M modified, R renamed, D deleted, and ! conflicted. Every folder from that file up through the scoped folder shows a dot in the strongest color among the changes inside it, including the repository folder when the explorer is scoped above it. A collapsed folder still shows that something under it changed.
 - **Status bar**: the branch of the repository that holds the file in front, its ahead and behind counts, and how many files changed. Clicking it opens the branch menu.
 - **Gutter**: an editor on a tracked file draws a bar beside each line that differs from the staged copy: green for added, blue for changed, and a red wedge where lines were deleted. The bars follow typing after a short pause.
 
-The colors are the theme's `gitAdded`, `gitModified`, `gitDeleted`, and `gitConflicted` editor keys. A theme that leaves them out uses its terminal green, blue, red, and magenta.
+The letters and dots use the theme's `gitAdded`, `gitModified`, `gitDeleted`, and `gitConflicted` editor keys. A theme that leaves them out uses its terminal green, blue, red, and magenta. The name itself uses `explorerForeground`, `explorerPath`, and `explorerOpen`.
 
 ## Comparing versions
 

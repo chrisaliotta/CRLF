@@ -87,6 +87,9 @@ Theme Theme::fromJsonFile(const QString &path)
     theme.gitModified = editorColor("gitModified", theme.terminal.at(4));
     theme.gitDeleted = editorColor("gitDeleted", theme.terminal.at(1));
     theme.gitConflicted = editorColor("gitConflicted", theme.terminal.at(5));
+    theme.explorerForeground = editorColor("explorerForeground", theme.gutterForeground);
+    theme.explorerPath = editorColor("explorerPath", theme.foreground);
+    theme.explorerOpen = editorColor("explorerOpen", theme.foreground);
 
     const bool light = theme.background.lightness() >= 128;
     const QColor completionBackground(editor.value(QLatin1String("completionBackground")).toString());

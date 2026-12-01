@@ -664,16 +664,26 @@ void MainWindow::connectActions()
 
     connect(m_actions.undo, &QAction::triggered, this, [this] { m_tabs->currentEditor()->undo(); });
     connect(m_actions.redo, &QAction::triggered, this, [this] { m_tabs->currentEditor()->redo(); });
-    connect(m_actions.cut, &QAction::triggered, this, [this] { m_tabs->currentEditor()->cut(); });
-    // Copy and Paste go to the terminal in use, and to the editor otherwise.
+    connect(m_actions.cut, &QAction::triggered, this, [this] {
+        if (m_explorer->hasTreeFocus())
+            m_explorer->cutSelection();
+        else
+            m_tabs->currentEditor()->cut();
+    });
+    // Copy and Paste go to the explorer or the terminal in use, and to the
+    // editor otherwise.
     connect(m_actions.copy, &QAction::triggered, this, [this] {
-        if (TerminalView *terminal = activeTerminal())
+        if (m_explorer->hasTreeFocus())
+            m_explorer->copySelection();
+        else if (TerminalView *terminal = activeTerminal())
             terminal->copySelection();
         else
             m_tabs->currentEditor()->copy();
     });
     connect(m_actions.paste, &QAction::triggered, this, [this] {
-        if (TerminalView *terminal = activeTerminal())
+        if (m_explorer->hasTreeFocus())
+            m_explorer->pasteSelection();
+        else if (TerminalView *terminal = activeTerminal())
             terminal->pasteClipboard();
         else
             m_tabs->currentEditor()->paste();
@@ -1093,6 +1103,7 @@ void MainWindow::applyTheme(const Theme *theme)
     if (!m_agentGraph.isNull())
         m_agentGraph->setTheme(theme);
     m_terminals->setColors(theme->foreground, theme->background, theme->selection, theme->terminal);
+    m_explorer->setNameColors(theme->explorerForeground, theme->explorerPath, theme->explorerOpen);
     m_explorer->setGitColors(theme->gitAdded, theme->gitModified, theme->gitDeleted, theme->gitConflicted);
     m_sourcePanel->setToneColors(theme->gitAdded, theme->gitModified, theme->gitDeleted, theme->gitConflicted);
     setStyleSheet(chromeStyleSheet(*theme));
@@ -1112,6 +1123,11 @@ TerminalView *MainWindow::activeTerminal() const
 
 void MainWindow::refreshStatus()
 {
+    // Tab changes and saves both raise statusChanged, which is what calls this.
+    QWidget *page = m_tabs->currentWidget();
+    const bool document = page != nullptr && !m_tabs->isToolPage(page);
+    m_explorer->setActivePath(document ? m_tabs->fileFor(page).path() : QString());
+
     // Whatever the tab in front leaves enabled, a terminal in use takes
     // Copy and Paste.
     const auto terminalActions = qScopeGuard([this] {
@@ -1120,7 +1136,6 @@ void MainWindow::refreshStatus()
         m_actions.copy->setEnabled(true);
         m_actions.paste->setEnabled(true);
     });
-    QWidget *page = m_tabs->currentWidget();
     if (m_tabs->isToolPage(page)) {
         setWindowTitle(QStringLiteral("%1 - %2").arg(m_tabs->titleFor(page), QCoreApplication::applicationName()));
         m_actions.hexMode->setChecked(false);

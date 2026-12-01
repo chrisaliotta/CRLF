@@ -11,6 +11,8 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QEvent>
+#include <QGuiApplication>
+#include <QKeyEvent>
 #include <QDrag>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -74,10 +76,31 @@ bool canScopeUp(const QString &path)
     return parentDirectory(path).compare(QDir::cleanPath(path), Qt::CaseInsensitive) != 0;
 }
 
+bool containsPath(const QStringList &paths, const QString &path)
+{
+    return std::any_of(paths.cbegin(), paths.cend(),
+                       [&path](const QString &item) { return samePath(item, path); });
+}
+
+// A file inside a chosen folder is carried by that folder.
+QStringList outermostPaths(const QStringList &paths)
+{
+    QStringList kept;
+    for (const QString &path : paths) {
+        const bool nested = std::any_of(paths.cbegin(), paths.cend(), [&path](const QString &other) {
+            return !samePath(path, other) && pathInside(path, other);
+        });
+        if (!nested)
+            kept.append(path);
+    }
+    return kept;
+}
+
 } // namespace
 
-// Draws a cut or in-progress drag row faded so the two states read at a glance,
-// and a changed file in its source-control color with its letter on the right.
+// Draws a cut or in-progress drag row faded so the two states read at a glance.
+// The name is muted, the open file's color, or the color of the folders that
+// contain it. A git letter or folder dot is drawn at the right in its own color.
 class ExplorerDelegate : public QStyledItemDelegate
 {
 public:
@@ -91,25 +114,28 @@ public:
                const QModelIndex &index) const override
     {
         const QString path = index.data(ExplorerModel::FilePathRole).toString();
-        const bool dragging = !m_panel->m_dragPath.isEmpty()
-                              && path.compare(m_panel->m_dragPath, Qt::CaseInsensitive) == 0;
-        const bool cut = m_panel->m_clipboardCut
-                         && path.compare(m_panel->m_clipboardPath, Qt::CaseInsensitive) == 0;
+        const bool dragging = containsPath(m_panel->m_dragPaths, path);
+        const bool cut = m_panel->m_clipboardCut && containsPath(m_panel->m_clipboardPaths, path);
         const auto badge = m_panel->m_gitBadges.constFind(path.toLower());
         const bool marked = !path.isEmpty() && badge != m_panel->m_gitBadges.cend();
+        QColor name = m_panel->m_nameColor;
+        if (!path.isEmpty() && !m_panel->m_activePath.isEmpty()) {
+            if (samePath(path, m_panel->m_activePath))
+                name = m_panel->m_openColor;
+            else if (pathInside(m_panel->m_activePath, path))
+                name = m_panel->m_pathColor;
+        }
         QStyleOptionViewItem styled(option);
-        QColor color;
-        if (marked) {
-            color = m_panel->m_gitColors[int(badge->tone)];
-            styled.palette.setColor(QPalette::Text, color);
-            styled.palette.setColor(QPalette::HighlightedText, color);
+        if (name.isValid()) {
+            styled.palette.setColor(QPalette::Text, name);
+            styled.palette.setColor(QPalette::HighlightedText, name);
         }
         painter->save();
         if (dragging || cut)
             painter->setOpacity(dragging ? 0.35 : 0.45);
         QStyledItemDelegate::paint(painter, styled, index);
         if (marked) {
-            painter->setPen(color);
+            painter->setPen(m_panel->m_gitColors[int(badge->tone)]);
             painter->drawText(option.rect.adjusted(0, 0, -8, 0), Qt::AlignRight | Qt::AlignVCenter,
                               QString(badge->letter));
         }
@@ -120,8 +146,9 @@ private:
     ExplorerPanel *m_panel;
 };
 
-// Internal drag of one row onto a folder. The base drop would move immediately;
-// this asks first and expands a hovered folder while the drag is held over it.
+// Internal drag of the selection onto a folder. The base drop would move
+// immediately; this asks first and expands a hovered folder while the drag
+// is held over it.
 class ExplorerTree : public QTreeView
 {
 public:
@@ -134,6 +161,9 @@ public:
         setDropIndicatorShown(true);
         setDragDropMode(QAbstractItemView::DragDrop);
         setDefaultDropAction(Qt::MoveAction);
+        setSelectionMode(QAbstractItemView::ExtendedSelection);
+        // A click here takes the keyboard. A click in the editor gives it back.
+        setFocusPolicy(Qt::ClickFocus);
         // Hovering a collapsed folder with a dragged row opens it.
         setAutoExpandDelay(600);
         setViewportMargins(12, 0, 0, 0);
@@ -177,11 +207,43 @@ protected:
         drag->setHotSpot(QPoint(qBound(0, hotspot.x(), rect.width()),
                                 qBound(0, hotspot.y(), rect.height())));
 
-        m_panel->m_dragPath = index.data(ExplorerModel::FilePathRole).toString();
+        m_panel->m_dragPaths.clear();
+        const QList<QUrl> urls = mime->urls();
+        for (const QUrl &url : urls)
+            m_panel->m_dragPaths.append(QDir::cleanPath(url.toLocalFile()));
         viewport()->update();
         drag->exec(supportedActions, Qt::MoveAction);
-        m_panel->m_dragPath.clear();
+        m_panel->m_dragPaths.clear();
         viewport()->update();
+    }
+
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        if (event->key() == Qt::Key_Delete) {
+            m_panel->deletePaths(m_panel->selectedPaths());
+            return;
+        }
+        if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
+            m_panel->activateCurrent();
+            return;
+        }
+        // Edit > Cut, Copy, and Paste take these while they are enabled.
+        // A hex tab disables them, and the keys still belong to the tree.
+        if (event->modifiers() == Qt::ControlModifier) {
+            if (event->key() == Qt::Key_X) {
+                m_panel->cutSelection();
+                return;
+            }
+            if (event->key() == Qt::Key_C) {
+                m_panel->copySelection();
+                return;
+            }
+            if (event->key() == Qt::Key_V) {
+                m_panel->pasteSelection();
+                return;
+            }
+        }
+        QTreeView::keyPressEvent(event);
     }
 
     void dragEnterEvent(QDragEnterEvent *event) override
@@ -207,22 +269,30 @@ protected:
             event->ignore();
             return;
         }
-        const QString dropped = QDir::cleanPath(event->mimeData()->urls().first().toLocalFile());
+        QStringList dropped;
+        const QList<QUrl> urls = event->mimeData()->urls();
+        for (const QUrl &url : urls) {
+            const QString path = QDir::cleanPath(url.toLocalFile());
+            if (!path.isEmpty())
+                dropped.append(path);
+        }
+        if (dropped.isEmpty()) {
+            event->ignore();
+            return;
+        }
         const QModelIndex index = indexAt(event->position().toPoint());
         if (index.isValid()) {
             const QModelIndex target = sourceIndex(index);
             if (files()->isVirtual(target)) {
-                if (QFileInfo(dropped).isDir()) {
-                    event->ignore();
-                    return;
-                }
                 const int group = files()->virtualGroup(target);
                 const QString home = files()->virtualDirectory(target);
                 event->acceptProposedAction();
                 QTimer::singleShot(0, m_panel, [panel = m_panel, dropped, group, home] {
-                    if (!samePath(QFileInfo(dropped).absolutePath(), home)) {
-                        panel->warn(QStringLiteral("Drop a file from this folder."));
-                        return;
+                    for (const QString &path : dropped) {
+                        if (QFileInfo(path).isDir() || !samePath(QFileInfo(path).absolutePath(), home)) {
+                            panel->warn(QStringLiteral("Drop a file from this folder."));
+                            return;
+                        }
                     }
                     panel->addToVirtualFolder(dropped, group);
                 });
@@ -381,11 +451,13 @@ ExplorerPanel::ExplorerPanel(QWidget *parent)
     m_tree->setExpandsOnDoubleClick(false);
     // Renaming only starts from the context menu.
     m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_tree->setFocusPolicy(Qt::NoFocus);
     m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
 
     // Clicks on the branch arrow expand natively and never emit clicked().
+    // Ctrl and Shift are selecting, so they neither open a file nor toggle a folder.
     connect(m_tree, &QTreeView::clicked, this, [this](const QModelIndex &index) {
+        if (QGuiApplication::keyboardModifiers() & (Qt::ControlModifier | Qt::ShiftModifier))
+            return;
         const QModelIndex source = m_filter->mapToSource(index);
         if (m_model->isPlaceholder(source))
             return;
@@ -458,6 +530,54 @@ void ExplorerPanel::setGitColors(const QColor &added, const QColor &modified, co
     m_gitColors[int(GitTone::Deleted)] = deleted;
     m_gitColors[int(GitTone::Conflicted)] = conflicted;
     m_tree->viewport()->update();
+}
+
+void ExplorerPanel::setNameColors(const QColor &muted, const QColor &path, const QColor &open)
+{
+    m_nameColor = muted;
+    m_pathColor = path;
+    m_openColor = open;
+    m_tree->viewport()->update();
+}
+
+void ExplorerPanel::setActivePath(const QString &path)
+{
+    if (path.isEmpty()) {
+        if (m_activePath.isEmpty())
+            return;
+        m_activePath.clear();
+    } else if (samePath(path, m_activePath)) {
+        return;
+    } else {
+        m_activePath = QDir::cleanPath(path);
+    }
+    m_tree->viewport()->update();
+}
+
+bool ExplorerPanel::hasTreeFocus() const
+{
+    return m_tree->hasFocus() || m_tree->viewport()->hasFocus();
+}
+
+void ExplorerPanel::cutSelection()
+{
+    const QStringList paths = outermostPaths(selectedPaths());
+    if (!paths.isEmpty())
+        setClipboard(paths, true);
+}
+
+void ExplorerPanel::copySelection()
+{
+    const QStringList paths = outermostPaths(selectedPaths());
+    if (!paths.isEmpty())
+        setClipboard(paths, false);
+}
+
+void ExplorerPanel::pasteSelection()
+{
+    if (m_clipboardPaths.isEmpty() || m_rootPath.isEmpty())
+        return;
+    paste(pasteDirectory());
 }
 
 void ExplorerPanel::setIconTheme(const FileIconTheme *theme)
@@ -710,61 +830,81 @@ void ExplorerPanel::showContextMenu(const QPoint &pos)
             menu.addAction(QStringLiteral("Attach to Agent"), this, [this, path] { emit attachRequested(path); });
         menu.addSeparator();
         if (onItem) {
-            menu.addAction(QStringLiteral("Cut"), this, [this, path] { setClipboard(path, true); });
-            menu.addAction(QStringLiteral("Copy"), this, [this, path] { setClipboard(path, false); });
+            const QStringList paths = operationPaths(path);
+            menu.addAction(QStringLiteral("Cut"), this, [this, paths] { setClipboard(paths, true); });
+            menu.addAction(QStringLiteral("Copy"), this, [this, paths] { setClipboard(paths, false); });
         }
         menu.addAction(QStringLiteral("Paste"), this, [this, pasteTarget] { paste(pasteTarget); })
-            ->setEnabled(!m_clipboardPath.isEmpty());
+            ->setEnabled(!m_clipboardPaths.isEmpty());
         if (onItem) {
             menu.addSeparator();
             menu.addAction(QStringLiteral("Rename"), this, [this, index] { m_tree->edit(index); });
-            menu.addAction(QStringLiteral("Delete"), this, [this, path] { deletePath(path); });
+            const QStringList paths = operationPaths(path);
+            menu.addAction(QStringLiteral("Delete"), this, [this, paths] { deletePaths(paths); });
         }
     }
     menu.exec(m_tree->viewport()->mapToGlobal(pos));
 }
 
-void ExplorerPanel::setClipboard(const QString &path, bool cut)
+void ExplorerPanel::setClipboard(const QStringList &paths, bool cut)
 {
-    m_clipboardPath = path;
+    m_clipboardPaths = paths;
     m_clipboardCut = cut;
     m_tree->viewport()->update();
 }
 
+void ExplorerPanel::forgetClipboard(const QString &path)
+{
+    if (!m_clipboardCut)
+        return;
+    m_clipboardPaths.removeIf([&path](const QString &item) { return pathInside(item, path); });
+}
+
 void ExplorerPanel::paste(const QString &directory)
 {
-    const QString source = m_clipboardPath;
+    const QStringList sources = outermostPaths(m_clipboardPaths);
     const QString target = QDir::cleanPath(directory);
-    if (pathInside(target, source)) {
-        warn(QStringLiteral("A folder cannot be pasted into itself."));
-        return;
+    for (const QString &source : sources) {
+        if (pathInside(target, source)) {
+            warn(QStringLiteral("A folder cannot be pasted into itself."));
+            return;
+        }
     }
-    // Moving an item into the folder it already lives in changes nothing.
-    if (m_clipboardCut
-        && QFileInfo(source).absolutePath().compare(target, Qt::CaseInsensitive) == 0) {
-        m_clipboardPath.clear();
+    QStringList pending;
+    for (const QString &source : sources) {
+        if (!(m_clipboardCut && samePath(QFileInfo(source).absolutePath(), target)))
+            pending.append(source);
+    }
+    if (pending.isEmpty()) {
+        if (m_clipboardCut)
+            m_clipboardPaths.clear();
         m_tree->viewport()->update();
         return;
     }
 
-    const QString destination = FileOperations::availableDestination(source, target);
-    if (!m_clipboardCut) {
-        if (!FileOperations::copy(source, destination))
-            warn(QStringLiteral("Could not copy \"%1\".").arg(QDir::toNativeSeparators(source)));
-        else
+    for (const QString &source : pending) {
+        const QString destination = FileOperations::availableDestination(source, target);
+        if (!m_clipboardCut) {
+            if (!FileOperations::copy(source, destination)) {
+                warn(QStringLiteral("Could not copy \"%1\".").arg(QDir::toNativeSeparators(source)));
+                m_model->refresh(target);
+                return;
+            }
+            continue;
+        }
+        if (!FileOperations::move(source, destination)) {
+            warn(QStringLiteral("Could not move \"%1\".").arg(QDir::toNativeSeparators(source)));
             m_model->refresh(target);
-        return;
+            m_tree->viewport()->update();
+            return;
+        }
+        m_model->discard(source);
+        emit pathMoved(source, destination);
     }
-    if (!FileOperations::move(source, destination)) {
-        warn(QStringLiteral("Could not move \"%1\".").arg(QDir::toNativeSeparators(source)));
-        return;
-    }
-    m_model->discard(source);
+    if (m_clipboardCut)
+        m_clipboardPaths.clear();
     m_model->refresh(target);
-    // A cut item can only be pasted once; it no longer exists at the source.
-    m_clipboardPath.clear();
     m_tree->viewport()->update();
-    emit pathMoved(source, destination);
 }
 
 void ExplorerPanel::commitGroups(const QList<FileGroup> &groups)
@@ -825,26 +965,31 @@ void ExplorerPanel::createVirtualFolder(const QString &directory)
     commitGroups(groups);
 }
 
-void ExplorerPanel::addToVirtualFolder(const QString &filePath, int groupIndex)
+void ExplorerPanel::addToVirtualFolder(const QStringList &filePaths, int groupIndex)
 {
     QList<FileGroup> groups = m_model->groups();
     if (groupIndex < 0 || groupIndex >= groups.size())
         return;
-    const QString name = QFileInfo(filePath).fileName();
-    FileGroup &group = groups[groupIndex];
-    // An exact entry for this file. A wildcard that happens to match it is
-    // a rule about other files too, and is left alone.
-    const auto namesFile = [&name](const QString &pattern) {
-        return !isWildcard(pattern) && pattern.compare(name, Qt::CaseInsensitive) == 0;
-    };
-    if (std::any_of(group.files.cbegin(), group.files.cend(), namesFile))
-        return;
-    for (int i = 0; i < groups.size(); ++i) {
-        if (i != groupIndex)
-            groups[i].files.removeIf(namesFile);
+    bool changed = false;
+    for (const QString &filePath : filePaths) {
+        const QString name = QFileInfo(filePath).fileName();
+        FileGroup &group = groups[groupIndex];
+        // An exact entry for this file. A wildcard that happens to match it is
+        // a rule about other files too, and is left alone.
+        const auto namesFile = [&name](const QString &pattern) {
+            return !isWildcard(pattern) && pattern.compare(name, Qt::CaseInsensitive) == 0;
+        };
+        if (std::any_of(group.files.cbegin(), group.files.cend(), namesFile))
+            continue;
+        for (int i = 0; i < groups.size(); ++i) {
+            if (i != groupIndex)
+                groups[i].files.removeIf(namesFile);
+        }
+        group.files.append(name);
+        changed = true;
     }
-    group.files.append(name);
-    commitGroups(groups);
+    if (changed)
+        commitGroups(groups);
 }
 
 void ExplorerPanel::setGroupRecursive(int groupIndex, bool recursive)
@@ -856,41 +1001,64 @@ void ExplorerPanel::setGroupRecursive(int groupIndex, bool recursive)
     commitGroups(groups);
 }
 
-void ExplorerPanel::confirmAndMove(const QString &source, const QString &directory)
+void ExplorerPanel::confirmAndMove(const QStringList &sources, const QString &directory)
 {
     const QString target = QDir::cleanPath(directory);
-    if (pathInside(target, source)) {
-        warn(QStringLiteral("A folder cannot be moved into itself."));
-        return;
+    const QStringList moving = outermostPaths(sources);
+    for (const QString &source : moving) {
+        if (pathInside(target, source)) {
+            warn(QStringLiteral("A folder cannot be moved into itself."));
+            return;
+        }
     }
     // Dropping an item onto the folder it already lives in changes nothing.
-    if (QFileInfo(source).absolutePath().compare(target, Qt::CaseInsensitive) == 0)
+    QStringList pending;
+    for (const QString &source : moving) {
+        if (!samePath(QFileInfo(source).absolutePath(), target))
+            pending.append(source);
+    }
+    if (pending.isEmpty())
         return;
 
-    const QFileInfo info(source);
-    const QString kind = info.isDir() ? QStringLiteral("folder") : QStringLiteral("file");
-    const auto choice = QMessageBox::question(
-        this, QCoreApplication::applicationName(),
-        QStringLiteral("Do you wish to move %1 \"%2\" to \"%3\"?")
-            .arg(kind, info.fileName(), directoryName(target)));
+    const QString prompt = pending.size() == 1
+                               ? QStringLiteral("Do you wish to move %1 \"%2\" to \"%3\"?")
+                                     .arg(QFileInfo(pending.first()).isDir() ? QStringLiteral("folder")
+                                                                              : QStringLiteral("file"),
+                                          QFileInfo(pending.first()).fileName(), directoryName(target))
+                               : QStringLiteral("Do you wish to move %1 items to \"%2\"?")
+                                     .arg(pending.size())
+                                     .arg(directoryName(target));
+    const auto choice = QMessageBox::question(this, QCoreApplication::applicationName(), prompt);
     if (choice != QMessageBox::Yes)
         return;
 
-    const QString destination = QDir(target).filePath(info.fileName());
-    if (QFileInfo::exists(destination)) {
-        warn(QStringLiteral("\"%1\" already exists.").arg(info.fileName()));
-        return;
+    for (int i = 0; i < pending.size(); ++i) {
+        const QString name = QFileInfo(pending.at(i)).fileName();
+        if (QFileInfo::exists(QDir(target).filePath(name))) {
+            warn(QStringLiteral("\"%1\" already exists.").arg(name));
+            return;
+        }
+        for (int j = 0; j < i; ++j) {
+            if (QFileInfo(pending.at(j)).fileName().compare(name, Qt::CaseInsensitive) == 0) {
+                warn(QStringLiteral("\"%1\" already exists.").arg(name));
+                return;
+            }
+        }
     }
-    if (!FileOperations::move(source, destination)) {
-        warn(QStringLiteral("Could not move \"%1\".").arg(QDir::toNativeSeparators(source)));
-        return;
+    for (const QString &source : pending) {
+        const QString destination = QDir(target).filePath(QFileInfo(source).fileName());
+        if (!FileOperations::move(source, destination)) {
+            warn(QStringLiteral("Could not move \"%1\".").arg(QDir::toNativeSeparators(source)));
+            m_model->refresh(target);
+            m_tree->viewport()->update();
+            return;
+        }
+        m_model->discard(source);
+        forgetClipboard(source);
+        emit pathMoved(source, destination);
     }
-    m_model->discard(source);
     m_model->refresh(target);
-    if (m_clipboardCut && m_clipboardPath.compare(source, Qt::CaseInsensitive) == 0)
-        m_clipboardPath.clear();
     m_tree->viewport()->update();
-    emit pathMoved(source, destination);
 }
 
 void ExplorerPanel::createEntry(const QString &directory, bool folder)
@@ -989,19 +1157,76 @@ void ExplorerPanel::finishNewEntry(int hint)
         emit fileActivated(current);
 }
 
-void ExplorerPanel::deletePath(const QString &path)
+void ExplorerPanel::deletePaths(const QStringList &paths)
 {
-    const QString name = QFileInfo(path).fileName();
-    const bool recycled = FileOperations::usesRecycleBin(path);
-    const auto choice = QMessageBox::question(
-        this, QCoreApplication::applicationName(),
-        (recycled ? QStringLiteral("Move \"%1\" to the Recycle Bin?") : QStringLiteral("Delete \"%1\"?")).arg(name));
+    const QStringList removing = outermostPaths(paths);
+    if (removing.isEmpty())
+        return;
+    const bool recycled = FileOperations::usesRecycleBin(removing.first());
+    const QString question =
+        removing.size() == 1
+            ? (recycled ? QStringLiteral("Move \"%1\" to the Recycle Bin?") : QStringLiteral("Delete \"%1\"?"))
+                  .arg(QFileInfo(removing.first()).fileName())
+            : (recycled ? QStringLiteral("Move %1 items to the Recycle Bin?") : QStringLiteral("Delete %1 items?"))
+                  .arg(removing.size());
+    const auto choice = QMessageBox::question(this, QCoreApplication::applicationName(), question);
     if (choice != QMessageBox::Yes)
         return;
-    if (!FileOperations::remove(path))
-        warn(QStringLiteral("Could not delete \"%1\".").arg(recycled ? QDir::toNativeSeparators(path) : name));
-    else
+    for (const QString &path : removing) {
+        const QString name = QFileInfo(path).fileName();
+        if (!FileOperations::remove(path)) {
+            warn(QStringLiteral("Could not delete \"%1\".").arg(recycled ? QDir::toNativeSeparators(path) : name));
+            return;
+        }
         m_model->discard(path);
+        forgetClipboard(path);
+    }
+}
+
+void ExplorerPanel::activateCurrent()
+{
+    const QModelIndex index = m_tree->currentIndex();
+    if (!index.isValid())
+        return;
+    const QModelIndex source = m_filter->mapToSource(index);
+    if (m_model->isPlaceholder(source))
+        return;
+    if (m_model->isDir(source))
+        m_tree->setExpanded(index, !m_tree->isExpanded(index));
+    else
+        emit fileActivated(m_model->filePath(source));
+}
+
+QStringList ExplorerPanel::selectedPaths() const
+{
+    QStringList paths;
+    const QModelIndexList indexes = m_tree->selectionModel()->selectedIndexes();
+    for (const QModelIndex &index : indexes) {
+        const QString path = m_model->filePath(m_filter->mapToSource(index));
+        if (!path.isEmpty())
+            paths.append(path);
+    }
+    return paths;
+}
+
+QStringList ExplorerPanel::operationPaths(const QString &path) const
+{
+    const QStringList selected = selectedPaths();
+    return outermostPaths(containsPath(selected, path) ? selected : QStringList{path});
+}
+
+QString ExplorerPanel::pasteDirectory() const
+{
+    const QModelIndex index = m_tree->currentIndex();
+    if (!index.isValid())
+        return m_rootPath;
+    const QModelIndex source = m_filter->mapToSource(index);
+    if (m_model->isPlaceholder(source))
+        return m_rootPath;
+    if (m_model->isVirtual(source))
+        return m_model->virtualDirectory(source);
+    const QString path = m_model->filePath(source);
+    return m_model->isDir(source) ? path : QFileInfo(path).absolutePath();
 }
 
 void ExplorerPanel::warn(const QString &message)

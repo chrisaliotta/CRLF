@@ -53,8 +53,9 @@ public:
     QString repositoryFor(const QString &path) const;
     QString relativePath(const QString &root, const QString &path) const;
     QString absolutePath(const QString &root, const QString &relative) const;
-    // Every changed path, and each folder above it up to its repository,
-    // keyed by the lower-case absolute path.
+    // Every changed path, and each folder from it up through the scoped
+    // folder, keyed by the lower-case absolute path. A folder above the
+    // repository is marked when the explorer is scoped above that repository.
     QHash<QString, GitBadge> badges() const;
 
     void refresh();

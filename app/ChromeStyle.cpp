@@ -38,6 +38,9 @@ QString chromeStyleSheet(const Theme &theme)
     const QColor pressed = dark ? QColor(255, 255, 255, 38) : QColor(0, 0, 0, 32);
     const QColor scrollHandle = dark ? QColor(255, 255, 255, 50) : QColor(0, 0, 0, 60);
 
+    // The explorer tree has no text color. A stylesheet color replaces the
+    // palette the row delegate sets, and the muted, path, and open-file
+    // names would all come out the same.
     return QStringLiteral(R"(
 QMainWindow { background: %1; }
 #TitleBar { background: %1; }
@@ -106,10 +109,10 @@ ExplorerPanel QToolButton { border: none; border-radius: 4px; background: transp
 ExplorerPanel QToolButton:hover { background: %4; }
 ExplorerPanel QToolButton:pressed { background: %5; }
 ExplorerPanel QToolButton:disabled { color: %3; }
-ExplorerPanel QTreeView { background: %1; color: %2; border: none; outline: 0; padding-left: 12px; }
+ExplorerPanel QTreeView { background: %1; border: none; outline: 0; padding-left: 12px; }
 ExplorerPanel QTreeView::item { padding: 2px 0; }
 ExplorerPanel QTreeView::item:hover { background: %4; }
-ExplorerPanel QTreeView::item:selected { background: %6; color: %2; }
+ExplorerPanel QTreeView::item:selected { background: %6; }
 SourceControlPanel, DiffView { background: %1; }
 #sourceControlTitle { color: %2; font-weight: bold; padding: 6px 12px; }
 #sourceControlEmpty, #diffLabel { color: %2; padding: 0 6px; }

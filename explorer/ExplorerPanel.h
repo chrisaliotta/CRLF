@@ -5,6 +5,7 @@
 
 #include <QColor>
 #include <QHash>
+#include <QStringList>
 #include <QWidget>
 
 class DirectoryFilter;
@@ -21,9 +22,9 @@ class QToolButton;
 class QTreeView;
 
 // File tree scoped to one user-chosen folder, shown left of the editor.
-// A single click opens a file or toggles a folder, like VS Code's explorer.
-// The context menu rescopes the tree and offers basic file management.
-// Items can be dragged onto a folder; the drop is confirmed before it moves.
+// A click opens a file or toggles a folder. Ctrl+click and Shift+click select
+// more rows, and the selection can be cut, copied, deleted, or dragged onto
+// a folder. The drop is confirmed before it moves.
 class ExplorerPanel : public QWidget
 {
     Q_OBJECT
@@ -51,10 +52,19 @@ public:
     // Expands the folders above `path` and selects that file.
     void reveal(const QString &path);
     // Source-control letters keyed by lower-case absolute path. A changed
-    // file's name takes its badge's color, and the letter is drawn at the
-    // right edge of the row.
+    // file draws its letter at the right edge of the row, and a folder draws
+    // a dot. The name keeps the explorer colors.
     void setGitBadges(const QHash<QString, GitBadge> &badges);
     void setGitColors(const QColor &added, const QColor &modified, const QColor &deleted, const QColor &conflicted);
+    // Muted names, the folders that contain the file in front, and that file.
+    void setNameColors(const QColor &muted, const QColor &path, const QColor &open);
+    // Empty when the front tab has no saved path.
+    void setActivePath(const QString &path);
+    // True while the tree has the keyboard, so Cut, Copy, and Paste act on it.
+    bool hasTreeFocus() const;
+    void cutSelection();
+    void copySelection();
+    void pasteSelection();
     // Empty until the user has chosen a folder.
     QString rootPath() const { return m_rootPath; }
 
@@ -80,14 +90,24 @@ private:
     void collapseAll();
     void expandChildren(const QModelIndex &parent);
     void showContextMenu(const QPoint &pos);
-    void setClipboard(const QString &path, bool cut);
+    void setClipboard(const QStringList &paths, bool cut);
+    // Drops a cut path, and any cut path inside it, after a move or a delete.
+    void forgetClipboard(const QString &path);
     void paste(const QString &directory);
-    void confirmAndMove(const QString &source, const QString &directory);
+    void confirmAndMove(const QStringList &sources, const QString &directory);
     void createVirtualFolder(const QString &directory);
-    void addToVirtualFolder(const QString &filePath, int groupIndex);
+    void addToVirtualFolder(const QStringList &filePaths, int groupIndex);
     void setGroupRecursive(int groupIndex, bool recursive);
     void commitGroups(const QList<FileGroup> &groups);
-    void deletePath(const QString &path);
+    void deletePaths(const QStringList &paths);
+    void activateCurrent();
+    QStringList selectedPaths() const;
+    // The selection when `path` is one of its rows, otherwise that row alone.
+    // A path inside a chosen folder is left out; the folder carries it.
+    QStringList operationPaths(const QString &path) const;
+    // The folder a keyboard paste lands in: the current folder, or the
+    // folder that holds the current file.
+    QString pasteDirectory() const;
     // New File and New Folder: the entry is made on disk under a stand-in
     // name, and its row opens for the name to be typed.
     void createEntry(const QString &directory, bool folder);
@@ -119,10 +139,15 @@ private:
     // Expand All keeps descending as folders finish loading; any collapse
     // or rescope ends it.
     bool m_expandingAll = false;
-    QString m_clipboardPath;
+    QStringList m_clipboardPaths;
     bool m_clipboardCut = false;
-    // Set for the duration of a drag so the source row can be drawn faded.
-    QString m_dragPath;
+    // Set for the duration of a drag so each source row can be drawn faded.
+    QStringList m_dragPaths;
+    // The file in front. Folders that contain it take the path color.
+    QString m_activePath;
+    QColor m_nameColor;
+    QColor m_pathColor;
+    QColor m_openColor;
     // Set while a New File or New Folder row is waiting for its name. The
     // original path is the stand-in on disk; the current path follows a
     // successful rename.
